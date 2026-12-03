@@ -41,34 +41,37 @@ jobs:
           sys="$(nix eval --impure --raw --expr builtins.currentSystem)"
           # Extract to a var first: `for x in $(cmd)` swallows cmd's exit code, so a
           # failed eval (e.g. a flake error) would leave the loop empty and the job GREEN.
-          names="$(nix eval --json ".#containers.$sys" --apply builtins.attrNames | jq -r '.[]')"
-          [ -n "$names" ] || { echo "::error::no containers found under .#containers.$sys" >&2; exit 1; }
+          keys="$(nix eval --json ".#containers.$sys" --apply builtins.attrNames)"
+          [ "$keys" != "[]" ] || { echo "::error::no containers found under .#containers.$sys" >&2; exit 1; }
+          # lib.nix `identify`: ghcr.io/<owner>/<repo>[-<key>], lowercased
+          owner="${GITHUB_REPOSITORY_OWNER,,}"; repo="${GITHUB_REPOSITORY#*/}"; repo="${repo,,}"
           # nixpkgs skopeo rejects the GH runner's v1-format /etc/containers/registries.conf
           # ("must be in v2 format"); point it at our own minimal v2 file so it never reads the host's.
           CONTAINERS_REGISTRIES_CONF="$(mktemp)"; export CONTAINERS_REGISTRIES_CONF
           printf 'unqualified-search-registries = []\n' > "$CONTAINERS_REGISTRIES_CONF"
-          for name in $names; do
+          while IFS= read -r key; do
+            name="$repo${key:+-$key}"
             echo "::group::$name"
-            RESULT="$(nix build ".#$name-container" --no-link --print-out-paths --quiet)"
+            RESULT="$(nix build ".#container${key:+-$key}" --no-link --print-out-paths --quiet)"
             if [ "${{ github.ref_type }}" = "tag" ]; then
               nix run nixpkgs#skopeo -- copy \
                 "docker-archive:$RESULT" \
-                "docker://ghcr.io/ev-main/${name,,}:${{ github.ref_name }}"
+                "docker://ghcr.io/$owner/$name:${{ github.ref_name }}"
             elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
               [ "${{ github.ref }}" = "refs/heads/main" ] || { echo "::error::dispatch publishes main's head only, not ${{ github.ref }}" >&2; exit 1; }
               nix run nixpkgs#skopeo -- copy \
                 "docker-archive:$RESULT" \
-                "docker://ghcr.io/ev-main/${name,,}:main-${GITHUB_SHA::8}"
+                "docker://ghcr.io/$owner/$name:main-${GITHUB_SHA::8}"
             elif [ "${{ github.event_name }}" = "pull_request" ]; then
               head="${{ github.event.pull_request.head.sha }}"
               nix run nixpkgs#skopeo -- copy \
                 "docker-archive:$RESULT" \
-                "docker://ghcr.io/ev-main/${name,,}:pr-${{ github.event.pull_request.number }}-${head::8}"
+                "docker://ghcr.io/$owner/$name:pr-${{ github.event.pull_request.number }}-${head::8}"
             else
               echo "cache-seed build ($name) on ${{ github.ref_name }} — skipping GHCR push"
             fi
             echo "::endgroup::"
-          done
+          done < <(jq -r '.[]' <<<"$keys")
         shell: bash
     timeout-minutes: 40
 name: Release containers

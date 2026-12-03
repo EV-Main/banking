@@ -315,7 +315,7 @@ maps everything but `Unavailable`/`DeadlineExceeded` to `Rejected`), and the swe
 the refused address back with exponential backoff (`sweep: signer refused on the merits …`
 at `error!`, `piggybank/core/src/infrastructure/sweep.rs`). A read error / missing row is
 `Internal` and parks too. Signer log lines (container `signer` of
-`deploy/ev-banking-piggybank`, namespace `ev-banking`):
+`deploy/banking-piggybank`, namespace `ev-banking`):
 
 - `refused: the spend brake is halted` (`warn`, with `reason` and `updated_at`) — per
   refused request;

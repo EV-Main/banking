@@ -52,7 +52,7 @@
           # Public repo → public Cachix (`ev-invest`); pull deps + push built paths.
           cache = { cachix = "ev-invest"; };
           inherit oldestSupportedVersion;
-          containerRelease = { registry = "ghcr.io/ev-main"; };
+          containerRelease = { };
           gitignore.extra = ''
             ## Local Postgres
             .pg/
@@ -275,7 +275,7 @@
             NEXT_TELEMETRY_DISABLED = "1";
             # next.config rewrites resolve at BUILD time (routes-manifest.json), so the
             # BFF's in-cluster service DNS is baked here; matches the contract below.
-            CABINET_BACKEND_URL = "http://ev-banking-cabinet-backend:50062";
+            CABINET_BACKEND_URL = "http://banking-cabinet-backend:50062";
             # Browser error monitoring. A NEXT_PUBLIC_* value is inlined at BUILD time, so
             # this cannot come from the pod's env the way the server-side secrets do — and
             # the same inlining is what lets `assertConfig()` see it at boot. A Sentry
@@ -330,8 +330,28 @@
         # Secret env (signing key, JWKS, issuance/bridge tokens, WALLET_KEK) arrives
         # via the k8s Secrets gitops/k3s own — never baked into contracts or images.
         containerStd = v_flakes.container.implement {
-          inherit pkgs pname;
+          inherit pkgs;
           containers.piggybank = {
+            secretEnv = {
+              AUTH_JWKS_JSON = "required";
+              AUTH_SIGNING_KEY_PEM = "required";
+              BANKING_ISSUANCE_TOKEN = "required";
+              BRIDGE_SERVICE_TOKEN = "required";
+              BRIDGE_TLS_CA_PEM = "required";
+              DATABASE_URL = "required";
+              REDIS_URL = "required";
+              SENTRY_DSN = "required";
+              SERVICE_TOKEN = "required";
+              BSC_LOGS_RPC_URL = "optional";
+              BSC_RPC_URL = "optional";
+              POLYGON_LOGS_RPC_URL = "optional";
+              POLYGON_RPC_URL = "optional";
+              SCOPE_LEDGER_GRANTS = "optional";
+              SCOPE_LEDGER_TLS_CERT_PEM = "optional";
+              SCOPE_LEDGER_TLS_CLIENT_CA_PEM = "optional";
+              SCOPE_LEDGER_TLS_KEY_PEM = "optional";
+              TON_API_KEY = "optional";
+            };
             port = 50051;
             # gRPC-only server: gitops swaps these httpGet probes for native `grpc`
             # probes; the path is a required contract placeholder.
@@ -348,7 +368,7 @@
               #
               # The four EVM RPC URLs are DELIBERATELY ABSENT from this set. They now carry
               # an access token in their path, which makes them secrets, and a secret cannot
-              # live in a committable file. They come from the `kubernetes-ev-banking-piggybank`
+              # live in a committable file. They come from the `kubernetes-banking-piggybank`
               # Secret via `envFrom` instead:
               #
               #   BSC_RPC_URL · BSC_LOGS_RPC_URL · POLYGON_RPC_URL · POLYGON_LOGS_RPC_URL
@@ -391,7 +411,7 @@
               # The lifecycle bridge dials concierge's TLS listener (55672, not the h2c
               # 55670 the cabinet BFF still uses) and pins its CA: in production the hub
               # REFUSES to boot on a cleartext or unpinned bridge (EV-invest/banking#199,
-              # phase 2). devops mounts every key of the `kubernetes-ev-banking-piggybank`
+              # phase 2). devops mounts every key of the `kubernetes-banking-piggybank`
               # Secret as a file at /etc/settings/<KEY>; BRIDGE_TLS_CA_PEM is written into
               # that Secret from sops (rpi5.nix scopes.nix). Rollout order, and it is not
               # optional: rpi5.nix secrets + rebuild → concierge release with the listener
@@ -403,6 +423,14 @@
             };
           };
           containers.signer = {
+            secretEnv = {
+              SIGNER_DATABASE_URL = "required";
+              WALLET_KEK = "required";
+              POSTGRES_TLS_CA_PEM = "optional";
+              TURNKEY_API_PRIVATE_KEY = "optional";
+              TURNKEY_API_PUBLIC_KEY = "optional";
+              TURNKEY_ORGANIZATION_ID = "optional";
+            };
             # Image-only contract: gitops mounts this as the piggybank pod's sidecar
             # (reusing this env) and gives it no probes of its own.
             port = 50053;
@@ -433,6 +461,12 @@
             };
           };
           containers.cabinet-backend = {
+            secretEnv = {
+              BANKING_ISSUANCE_TOKEN = "required";
+              REDIS_URL = "required";
+              SENTRY_DSN = "required";
+              WALLET_INTENT_KEY = "required";
+            };
             port = 50062;
             # The SHALLOW check on purpose: `healthPath` feeds all three kubelet probes, and
             # `/api/health` (the deep smoke path) forwards to piggybank's gRPC health. With one
@@ -449,8 +483,8 @@
               # reads env only (ev_lib::settings), and gitops' Deployment env
               # carries the same values — keep the two in step.
               CABINET_BACKEND_BIND = "0.0.0.0:50062";
-              PIGGYBANK_GRPC_ADDR = "http://ev-banking-piggybank:50051";
-              BANKING_AUTH_GRPC_ADDR = "http://ev-banking-piggybank:50052";
+              PIGGYBANK_GRPC_ADDR = "http://banking-piggybank:50051";
+              BANKING_AUTH_GRPC_ADDR = "http://banking-piggybank:50052";
               CONCIERGE_GRPC_ADDR = "http://concierge:55670";
               # Mirror the concierge plane's (assert_plane-checked) identity values.
               AUTH_ISSUER = "https://auth.concierge.ev";
@@ -471,6 +505,7 @@
             };
           };
           containers.cabinet = {
+            secretEnv = { };
             port = 50061;
             # basePath mount: the zone answers under /cabinet (3xx from / counts as probe success).
             healthPath = "/cabinet";
@@ -484,7 +519,7 @@
             imageEnv = [ "PORT=50061" "HOSTNAME=0.0.0.0" "NODE_ENV=production" "MALLOC_ARENA_MAX=2" ];
             env = {
               # Runtime reads (proxy.ts CSP etc.) — the rewrite itself is baked at build.
-              CABINET_BACKEND_URL = "http://ev-banking-cabinet-backend:50062";
+              CABINET_BACKEND_URL = "http://banking-cabinet-backend:50062";
               # concierge's web surface, dialled server-to-server by proxy.ts to renew a
               # lapsing ev_access before a server render forwards it to the BFF
               # (shared/lib/access-renewal.ts). Unset, renewal is silently off and the first
