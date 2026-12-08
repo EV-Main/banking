@@ -53,10 +53,9 @@ another, change the matrix.
 | Origin | Scope | Kinds the matrix allows |
 | --- | --- | --- |
 | `https://invest.evinvest.ltd` | `invest` | move, pay, mandate, withdraw |
-| `https://sa.evinvest.ltd` | `sa` | move, pay, mandate |
+| `https://sa.evinvest.ltd` | `sa` | move, pay, mandate, withdraw |
 
-The SA panel has no withdrawal. The spec ships it there only after the panel's strict CSP is
-live, and that is a reviewed change of the matrix, not an env flip.
+A host enters the matrix with a kind only once control (g) is live on it.
 
 The boot refuses (exit 78):
 
