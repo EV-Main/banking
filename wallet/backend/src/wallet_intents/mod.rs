@@ -54,9 +54,8 @@ pub struct TrustedHost {
 	pub kinds: &'static [IntentKind],
 }
 
-/// The matrix. Mirrors `wallet/frontend/shared/config/wallet-scopes.ts`. The SA panel has no
-/// withdrawal: the spec ships it there only once the panel's strict CSP is live, and that is
-/// a reviewed change of this line, not an env flip that would also reach invest.
+/// The matrix. Mirrors `wallet/frontend/shared/config/wallet-scopes.ts`. A host gets a kind here
+/// only once its page holds spec control (g) (the SA panel's: conductor docs/spec/wallet.md).
 pub const TRUSTED_HOSTS: &[TrustedHost] = &[
 	TrustedHost {
 		origin: "https://invest.evinvest.ltd",
@@ -66,7 +65,7 @@ pub const TRUSTED_HOSTS: &[TrustedHost] = &[
 	TrustedHost {
 		origin: "https://sa.evinvest.ltd",
 		scope: "sa",
-		kinds: &[IntentKind::Move, IntentKind::Pay, IntentKind::Mandate],
+		kinds: &[IntentKind::Move, IntentKind::Pay, IntentKind::Mandate, IntentKind::Withdraw],
 	},
 ];
 

@@ -925,9 +925,13 @@ async fn the_csrf_answer_lists_the_kinds_on_for_the_calling_host() {
 			.collect::<Vec<_>>()
 	};
 	for (env, invest, sa) in [
-		("withdraw,mandate,pay,move", &["move", "pay", "mandate", "withdraw"][..], &["move", "pay", "mandate"][..]),
+		(
+			"withdraw,mandate,pay,move",
+			&["move", "pay", "mandate", "withdraw"][..],
+			&["move", "pay", "mandate", "withdraw"][..],
+		),
 		("move", &["move"][..], &["move"][..]),
-		("withdraw", &["withdraw"][..], &[][..]),
+		("withdraw", &["withdraw"][..], &["withdraw"][..]),
 		("mandate,move", &["move", "mandate"][..], &["move", "mandate"][..]),
 	] {
 		let h = harness(BOTH, env).await;
@@ -973,10 +977,9 @@ async fn a_kind_outside_the_hosts_kinds_is_refused() {
 		let answer = h.create(INVEST, body.clone()).await;
 		assert_eq!((answer.status, answer.error()), (StatusCode::FORBIDDEN, "kind_not_enabled"), "{body}");
 	}
-	// The env switches withdrawals on, but the matrix never gives them to the SA panel.
+	// The env switches withdrawals on for every enabled host the matrix gives them to.
 	let h = harness(BOTH, "move,withdraw").await;
-	let answer = h.create(SA, withdraw.clone()).await;
-	assert_eq!((answer.status, answer.error()), (StatusCode::FORBIDDEN, "kind_not_enabled"));
+	assert_eq!(h.create(SA, withdraw.clone()).await.status, StatusCode::OK);
 	assert_eq!(h.create(INVEST, withdraw).await.status, StatusCode::OK);
 }
 
