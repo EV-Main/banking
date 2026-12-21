@@ -375,7 +375,13 @@ async fn transferred(pool: &PgPool, ledger: &dyn Ledger, event: ScopeLedgerEvent
 /// balance after the whole chain — the chain is applied at once, so there is no balance between
 /// its lines.
 async fn paid_out(pool: &PgPool, ledger: &dyn Ledger, event: ScopePayoutEvent) -> Result<Vec<NewMoneyEvent>, MoneyEventError> {
-	let ScopePayoutEvent::PaidOut { payout_id, scope, from_label, .. } = event;
+	let ScopePayoutEvent::PaidOut {
+		payout_id,
+		scope,
+		from_label,
+		to_main,
+		..
+	} = event;
 	let (client, subject_ref): (String, String) = sqlx::query_as("SELECT client_id, subject_ref FROM scope_payouts WHERE id = $1")
 		.bind(payout_id.raw())
 		.fetch_one(pool)
@@ -414,7 +420,8 @@ async fn paid_out(pool: &PgPool, ledger: &dyn Ledger, event: ScopePayoutEvent) -
 				counterparty_scope: String::new(),
 				failure_reason: String::new(),
 				paid_from: String::new(),
-				spilled: None,
+				// A refund has one line; what of it went on to `main`.
+				spilled: to_main,
 				audience: audience.clone(),
 			})
 		})

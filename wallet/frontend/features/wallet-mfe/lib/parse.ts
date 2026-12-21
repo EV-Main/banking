@@ -2,7 +2,9 @@
 // ship on their own releases, against a BFF that ships on ours, so a body is read field by
 // field and anything malformed reads as absent instead of being trusted through a cast.
 //
-// Pure and import-free so `node --test` runs it as is.
+// Pure, with type imports only, so `node --test` runs it as is.
+
+import type { ScopeUnit } from "@/entities/compartment/lib/units";
 
 /** Decimal USDT strings, exactly as the wire sent them — display only. */
 export interface WalletBalance {
@@ -12,12 +14,6 @@ export interface WalletBalance {
   total: string;
 }
 
-/** A scope's own currency: USD figures are shown beside `usd / (usdMicros / 1e6)` of it. */
-export interface ScopeUnit {
-  name: string;
-  symbol: string;
-  usdMicros: number;
-}
 
 /** One compartment: `main` or a scope's. Decimal USDT strings, display only. */
 export interface WalletCompartment {
@@ -44,7 +40,7 @@ export interface WalletOperation {
   /** move, spill, spill_return: the two ends; "" for the other kinds. */
   fromScope: string;
   toScope: string;
-  /** charge: the service's words for it; "" otherwise. */
+  /** charge, payout, refund: the service's words for it; "" otherwise. */
   memo: string;
 }
 

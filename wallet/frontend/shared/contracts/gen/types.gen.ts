@@ -1142,25 +1142,26 @@ export type BankingV1OpenPaymentRequest = {
  * oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat
  * message with a documented discriminator survives the pipeline unambiguously.
  *
- * | field        | deposit | withdrawal  | move, spill, spill_return | charge | capture |
- * | ------------ | ------- | ----------- | ------------------------- | ------ | ------- |
- * | amount       | ✓       | ✓ (gross)   | ✓                         | ✓      | ✓       |
- * | fee          |         | ✓           |                           |        |         |
- * | net_amount   |         | ✓           |                           |        |         |
- * | network      | ✓       | ✓           |                           |        |         |
- * | address      |         | ✓           |                           |        |         |
- * | tx_ref       | ✓       | ✓ at settle |                           |        |         |
- * | from_scope   |         |             | ✓                         |        |         |
- * | to_scope     |         |             | ✓                         |        |         |
- * | memo         |         |             |                           | ✓      |         |
+ * | field        | deposit | withdrawal  | move, spill, spill_return | charge, payout, refund | capture, book_fill |
+ * | ------------ | ------- | ----------- | ------------------------- | ---------------------- | ------------------ |
+ * | amount       | ✓       | ✓ (gross)   | ✓                         | ✓                      | ✓                  |
+ * | fee          |         | ✓           |                           |                        |                    |
+ * | net_amount   |         | ✓           |                           |                        |                    |
+ * | network      | ✓       | ✓           |                           |                        |                    |
+ * | address      |         | ✓           |                           |                        |                    |
+ * | tx_ref       | ✓       | ✓ at settle |                           |                        |                    |
+ * | from_scope   |         |             | ✓                         |                        |                    |
+ * | to_scope     |         |             | ✓                         |                        |                    |
+ * | memo         |         |             |                           | ✓                      |                    |
  */
 export type BankingV1Operation = {
     /**
      * id
      *
      * Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the
-     * on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:` and the
-     * draw's id for a spill, `<hold>:<version>` for a capture.
+     * on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:`/`refund:`
+     * and the draw's or the refund's id for a spill, `<hold>:<version>` for a capture or a book
+     * fill, the payout's id for a payout or a refund.
      */
     id?: string;
     /**
@@ -1168,8 +1169,10 @@ export type BankingV1Operation = {
      *
      * deposit | withdrawal | move (the caller's own, between `main` and a compartment) |
      * spill (what a draw the caller started took from `main` into the compartment) |
-     * spill_return (what a released hold gave back of it) | charge (a scope's service charging
-     * the compartment) | capture (a scope's service taking held money from it).
+     * spill_return (what a released hold or a refund gave back of it) | charge (a scope's service
+     * charging the compartment) | capture (a scope's service taking held money from it) |
+     * book_fill (another user's held money filled into it) | payout (a scope paying into it) |
+     * refund (a scope giving a charge back into it).
      */
     kind?: string;
     /**
@@ -1177,7 +1180,8 @@ export type BankingV1Operation = {
      *
      * Lifecycle, per kind. deposit: always `credited` (the row exists only once the
      * watcher has confirmed it). withdrawal: queued | processing | completed | failed |
-     * cancelled. move, spill, charge: pending | posted | failed. spill_return, capture: posted.
+     * cancelled. move, spill, charge, payout, refund, a refund's spill_return: pending | posted |
+     * failed. A released hold's spill_return, capture, book_fill: posted.
      */
     state?: string;
     /**
@@ -1227,8 +1231,7 @@ export type BankingV1Operation = {
      *
      * The wallet compartment the row belongs to: `main` for deposits and withdrawals, the
      * compartment that is not `main` for every other kind. A client in scope mode keeps only
-     * the rows whose `scope` is its own. Scope payouts into the compartment are not in this
-     * feed.
+     * the rows whose `scope` is its own.
      */
     scope?: string;
     /**
@@ -1242,7 +1245,7 @@ export type BankingV1Operation = {
     /**
      * memo
      *
-     * charge only — the service's words for it, plain text
+     * charge, payout, refund — the service's words for it, plain text
      */
     memo?: string;
 };

@@ -203,9 +203,9 @@ pub(crate) async fn record_capture(conn: &mut PgConnection, hold_id: Uuid, versi
 	Ok(())
 }
 
-/// Count `amount` of hold `hold_id`'s capture `version` against the BOOK_FILL cap.
-pub(crate) async fn record_book_fill(conn: &mut PgConnection, hold_id: Uuid, version: u64, hold: &HoldTerms, amount: Usdt) -> Result<(), DomainError> {
-	sqlx::query("INSERT INTO scope_book_fills (hold_id, version, mandate_id, user_id, scope, client_id, amount) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+/// Count `amount` of hold `hold_id`'s capture `version` into `to` against the BOOK_FILL cap.
+pub(crate) async fn record_book_fill(conn: &mut PgConnection, hold_id: Uuid, version: u64, hold: &HoldTerms, to: UserId, amount: Usdt) -> Result<(), DomainError> {
+	sqlx::query("INSERT INTO scope_book_fills (hold_id, version, mandate_id, user_id, scope, client_id, amount, to_user) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
 		.bind(hold_id)
 		.bind(stored_version(hold_id, version)?)
 		.bind(hold.mandate_id)
@@ -213,6 +213,7 @@ pub(crate) async fn record_book_fill(conn: &mut PgConnection, hold_id: Uuid, ver
 		.bind(hold.scope.as_str())
 		.bind(hold.client.as_str())
 		.bind(amount.base_units().to_string())
+		.bind(to.raw())
 		.execute(conn)
 		.await
 		.map_err(repo_err)?;

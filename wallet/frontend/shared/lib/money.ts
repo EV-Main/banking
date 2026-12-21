@@ -82,11 +82,25 @@ export function formatUsdt(value: string | number | undefined, locale: Locale = 
   return numberFormat(locale, "usdt", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(n);
 }
 
+const USD: Intl.NumberFormatOptions = { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 6 };
+
 /** The same figure as USD — the ledger's USDT is shown as dollars: "$1,234.50". */
 export function formatUsd(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
   const n = typeof value === "number" ? value : Number(value ?? "0");
   if (!Number.isFinite(n)) return typeof value === "string" ? value : "0";
-  return numberFormat(locale, "usd", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(n);
+  return numberFormat(locale, "usd", USD).format(n);
+}
+
+const NUMBER_PARTS = new Set(["integer", "group", "decimal", "fraction"]);
+
+/** `formatExactUsdt`'s digits where `formatUsd` puts its number: "$1,000.0000005", "1.000,0000005 $". */
+export function formatExactUsd(value: string | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  const exact = formatExactUsdt(value, locale);
+  if (!/^\u2212?\d/.test(exact)) return exact;
+  const parts = numberFormat(locale, "usd", USD).formatToParts(1);
+  const first = parts.findIndex((p) => NUMBER_PARTS.has(p.type));
+  const shown = parts.flatMap((p, i) => (!NUMBER_PARTS.has(p.type) ? [p.value] : i === first ? [exact.replace(/^\u2212/, "")] : [])).join("");
+  return exact.startsWith("\u2212") ? `\u2212${shown}` : shown;
 }
 
 // A decimal amount as the wire carries it. No sign, no exponent, no grouping, no bare

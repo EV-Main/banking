@@ -509,7 +509,7 @@ pub struct Operation {
 	/// `move`, `spill` and `spill_return` only.
 	pub from_scope: String,
 	pub to_scope: String,
-	/// `charge` only: the service's words for it.
+	/// `charge`, `payout` and `refund` only: the service's words for it.
 	pub memo: String,
 }
 

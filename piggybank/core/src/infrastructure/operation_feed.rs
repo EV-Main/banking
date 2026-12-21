@@ -1,7 +1,8 @@
 //! Postgres adapter for the [`OperationFeed`] port — the caller's activity timeline.
 //!
 //! One `UNION ALL` over the projections the write side already maintains (`deposits`,
-//! `withdrawals`, `compartment_moves`, `scope_charges`, `scope_holds`, `scope_hold_captures`),
+//! `withdrawals`, `compartment_moves`, `scope_charges`, `scope_holds`, `scope_hold_captures`,
+//! `scope_book_fills`, `scope_payouts`),
 //! ordered and paged in the database. Doing the merge here rather than in
 //! separate round-trips is the whole point of the port: `LIMIT` applies to the *merged*
 //! stream, so a user with a long deposit history still sees their most recent withdrawal.
@@ -61,6 +62,16 @@ SELECT kind, id, state, EXTRACT(EPOCH FROM ts)::bigint AS created_at, amount, fe
     UNION ALL
     SELECT 'capture', hold_id::text || ':' || version, 'posted', created_at, amount, NULL, NULL, NULL, NULL, scope, NULL, NULL
       FROM scope_hold_captures WHERE user_id = $2
+    UNION ALL
+    SELECT 'book_fill', hold_id::text || ':' || version, 'posted', created_at, amount, NULL, NULL, NULL, NULL, scope, NULL, NULL
+      FROM scope_book_fills WHERE to_user = $2
+    UNION ALL
+    SELECT CASE p.reason WHEN 'refund' THEN 'refund' ELSE 'payout' END, p.id::text, p.state, p.created_at,
+           l.amount, NULL, NULL, NULL, NULL, p.scope, NULL, p.memo
+      FROM scope_payout_lines l JOIN scope_payouts p ON p.id = l.payout_id WHERE l.user_id = $2
+    UNION ALL
+    SELECT 'spill', 'refund:' || p.id::text, p.state, p.created_at, p.to_main, NULL, NULL, NULL, NULL, p.scope, 'main', NULL
+      FROM scope_payout_lines l JOIN scope_payouts p ON p.id = l.payout_id WHERE l.user_id = $2 AND p.to_main <> '0'
 ) AS feed
 ORDER BY ts DESC, id
 LIMIT $3";
@@ -172,6 +183,21 @@ fn narrow(row: FeedRow) -> Result<Operation, DomainError> {
 			id: row_id,
 			scope: ScopeId::parse(&required(from_raw, "scope", &kind)?)?,
 			amount: amount(&required(amount_raw, "amount", &kind)?, "capture amount")?,
+			created_at,
+		}),
+		"book_fill" => Ok(Operation::BookFill {
+			id: row_id,
+			scope: ScopeId::parse(&required(from_raw, "scope", &kind)?)?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "book fill amount")?,
+			created_at,
+		}),
+		"payout" | "refund" => Ok(Operation::Payout {
+			id: id(&row_id)?,
+			scope: ScopeId::parse(&required(from_raw, "scope", &kind)?)?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "payout amount")?,
+			memo: required(memo, "memo", &kind)?,
+			refund: kind == "refund",
+			state: MoveState::parse(&state)?,
 			created_at,
 		}),
 		other => Err(DomainError::Repository(format!("operation feed: unknown kind {other}"))),

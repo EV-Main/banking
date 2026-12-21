@@ -1,7 +1,8 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 
+import { inUnits, type ScopeUnit } from "@/entities/compartment/lib/units";
 import { formatMoment } from "@/shared/lib/datetime";
-import { formatExactUsdt } from "@/shared/lib/money";
+import { formatExactUsd, formatExactUsdt } from "@/shared/lib/money";
 import { networkLabel } from "@/shared/lib/rail";
 
 import { mandateCapRows, summaryRows, type CapTerm, type IntentKind, type IntentSummary, type MandateCaps, type SummaryTerm } from "../lib/intent";
@@ -15,7 +16,19 @@ const ROW = "flex min-w-0 justify-between gap-4";
  * server's and is shown exactly: an approval that rounds is an approval of something else.
  * The recipient is shown in full — a shortened address is the one a swap hides behind.
  */
-export function IntentSummaryView({ kind, summary }: { kind: IntentKind; summary: IntentSummary }) {
+/** A figure of the person's balance: exact, in dollars, with the scope's units under it. */
+function Money({ usd, unit }: { usd: string; unit: ScopeUnit | null }) {
+  const locale = useLocale();
+  return (
+    <>
+      {formatExactUsd(usd, locale)}
+      {unit && <span className="block text-xs text-ink-soft">{inUnits(usd, unit, locale)}</span>}
+    </>
+  );
+}
+
+/** `unit` is the summary's scope's, when it has one. */
+export function IntentSummaryView({ kind, summary, unit }: { kind: IntentKind; summary: IntentSummary; unit: ScopeUnit | null }) {
   const t = useT();
   const locale = useLocale();
   const labels: Record<SummaryTerm, string> = {
@@ -35,17 +48,28 @@ export function IntentSummaryView({ kind, summary }: { kind: IntentKind; summary
             <dt className="shrink-0 text-ink-soft">{labels[row.term]}</dt>
             {/* Exact case and every character, whatever the page around it asks for. */}
             <dd className="m-0 min-w-0 break-all text-right normal-case text-ink tabular-nums">
-              {row.money ? `${formatExactUsdt(row.value, locale)} USDT` : row.term === "network" ? networkLabel(row.value) : row.value}
+              {row.money ? (
+                // On a chain the token moves: what it charges and what lands at the address are USDT.
+                summary.network !== null && row.term !== "amount" ? (
+                  `${formatExactUsdt(row.value, locale)} USDT`
+                ) : (
+                  <Money usd={row.value} unit={unit} />
+                )
+              ) : row.term === "network" ? (
+                networkLabel(row.value)
+              ) : (
+                row.value
+              )}
             </dd>
           </div>
         ))}
       </dl>
-      {summary.mandate && <MandateCapsView caps={summary.mandate} />}
+      {summary.mandate && <MandateCapsView caps={summary.mandate} unit={unit} />}
     </div>
   );
 }
 
-function MandateCapsView({ caps }: { caps: MandateCaps }) {
+function MandateCapsView({ caps, unit }: { caps: MandateCaps; unit: ScopeUnit | null }) {
   const t = useT();
   const locale = useLocale();
   const operations: Readonly<Record<string, string>> = {
@@ -72,7 +96,9 @@ function MandateCapsView({ caps }: { caps: MandateCaps }) {
         {mandateCapRows(caps).map((row) => (
           <div key={row.term} className={ROW}>
             <dt className="text-ink-soft">{labels[row.term]}</dt>
-            <dd className="m-0 text-ink tabular-nums">{formatExactUsdt(row.value, locale)} USDT</dd>
+            <dd className="m-0 text-right text-ink tabular-nums">
+              <Money usd={row.value} unit={unit} />
+            </dd>
           </div>
         ))}
         <div className={ROW}>

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatExactUsdt, formatUsdt } from "./money.ts";
+import { formatExactUsd, formatExactUsdt, formatUsd, formatUsdt } from "./money.ts";
 
 test("an exact wire decimal is shown to the digit, never through a float", () => {
   // The approval screens bind `payload_hash` to this exact string, so a rounded render is
@@ -51,3 +51,10 @@ test("an exact wire decimal keeps every digit in every locale", () => {
   assert.equal(formatExactUsdt("abc", "de"), "abc");
 });
 
+test("an exact dollar figure keeps every digit and sits where the locale puts the dollar", () => {
+  assert.equal(formatExactUsd("1000.0000005"), "$1,000.0000005");
+  assert.equal(formatExactUsd("20"), formatUsd("20"));
+  assert.equal(formatExactUsd("20", "de"), formatUsd("20", "de"));
+  assert.equal(formatExactUsd("-5.25"), "\u2212$5.25");
+  assert.equal(formatExactUsd("abc"), "abc");
+});

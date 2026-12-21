@@ -1127,10 +1127,6 @@
     "en": "Service in {scope}",
     "t": "Dienst in {scope}"
   },
-  "walletAction.moveAmount": {
-    "en": "Amount, USDT",
-    "t": "Betrag, USDT"
-  },
   "walletAction.moveAvailable": {
     "en": "Available: {amount}",
     "t": "Verfügbar: {amount}"
@@ -1210,10 +1206,6 @@
   "walletMfe.payInvoice": {
     "en": "Pay invoice",
     "t": "Rechnung bezahlen"
-  },
-  "walletMfe.pendingWithdrawal": {
-    "en": "Pending withdrawal",
-    "t": "Auszahlung ausstehend"
   },
   "walletMfe.signedOut": {
     "en": "Sign in to see your wallet",
@@ -1530,5 +1522,25 @@
   "walletMfe.transfer": {
     "en": "Transfer",
     "t": "Übertragen"
+  },
+  "ops.kind.bookFill": {
+    "en": "Order filled in {scope}",
+    "t": "Auftrag in {scope} ausgeführt"
+  },
+  "ops.kind.payout": {
+    "en": "{scope} payout",
+    "t": "Auszahlung von {scope}"
+  },
+  "ops.kind.refund": {
+    "en": "{scope} refund",
+    "t": "Erstattung von {scope}"
+  },
+  "wallet.filterServices": {
+    "en": "From services",
+    "t": "Von Diensten"
+  },
+  "walletMfe.inWithdrawal": {
+    "en": "{amount} in withdrawal",
+    "t": "{amount} in Auszahlung"
   }
 }

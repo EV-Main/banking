@@ -7,7 +7,7 @@
 --   money_events DROP COLUMN IF EXISTS spilled; the CHECKs back
 --   to their 0057/0058/0064 forms once no row carries 'spill' or 'refund'. Rolling the image
 --   back also needs, as `postgres`, BEFORE the older image starts:
---   DELETE FROM _sqlx_migrations WHERE version = 74;
+--   DELETE FROM _sqlx_migrations WHERE version = 75;
 SET LOCAL lock_timeout = '3s';
 
 CREATE TABLE IF NOT EXISTS scope_units (

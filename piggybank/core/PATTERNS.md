@@ -546,8 +546,14 @@ mandate's caps with `used_24h` / `outstanding` (`scope_mandates::usage`). Needs 
 subject banking has no wallet for, is `mandate_required`.
 
 **Refunds** are a `Payout` with `PAYOUT_REASON_REFUND` from an account the client owns into
-the user's compartment, under the automatic ceilings like every automatic reason. It lands in
-the compartment, whatever part of the charge spilled from `main`.
+the user's compartment, under the automatic ceilings like every automatic reason. It names the
+charge it gives back (`refund_of_charge`, migration 0076): the caller's own posted charge in the
+scope, one line to its user, at most what earlier refunds left of it. What the charge spilled
+from `main` and no earlier refund returned goes on to `main` first, up to the refund
+(`scope_payouts.to_main`), mirroring a released hold: a leg `Dr scope_claim / Cr main` (code
+`ScopeSpill`, id `uuid_v5(payout_id, "scope:payout:return")`) last in the payout's linked
+chain. The charge row is locked while a refund is admitted; what it was refunded and returned is
+summed over its refunds not failed, so a failed refund gives its room back without a write.
 
 **Invoices** (`scope.v1.InvoiceService` on the scope listener, `banking.v1.InvoicePaymentService`
 on the client one; `domain::scope_invoices`, `scope_invoices`, migration 0056). A client issues

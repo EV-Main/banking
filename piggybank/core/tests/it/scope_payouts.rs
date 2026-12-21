@@ -479,6 +479,7 @@ fn payout_request(scope: &ScopeId, from: &str, lines: Vec<RequestedLine>, idempo
 		subject_ref: SubjectRef::parse("redemption:4f0c2d1e-0000-4000-8000-0123456789ab").unwrap(),
 		memo: String::new(),
 		idempotency_key: idempotency_key.to_owned(),
+		refund_of: None,
 	}
 }
 

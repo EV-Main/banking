@@ -520,6 +520,11 @@ message PayoutRequest {
   string memo = 6;
   // Required; UNSPECIFIED is INVALID_ARGUMENT.
   PayoutReason reason = 7;
+  // The charge a PAYOUT_REASON_REFUND gives back (its charge_id): required with that reason,
+  // INVALID_ARGUMENT with any other. The caller's own posted charge in the scope, NOT_FOUND
+  // otherwise; one line, its user; at most what earlier refunds of it left. What the charge
+  // spilled from `main` and no earlier refund returned goes on to `main`, up to the refund.
+  string refund_of_charge = 8;
 }
 
 message ScopePayout {
@@ -535,6 +540,10 @@ message ScopePayout {
   PayoutReason reason = 9;
   // Set when the payout executes an approved `RequestPayout`.
   string operation_id = 10;
+  // A refund: the charge it gives back, and what of it went on to the user's `main` (decimal
+  // USDT, "0" when the charge spilled nothing still unreturned). Empty for other reasons.
+  string refund_of_charge = 11;
+  string returned_to_main = 12;
 }
 
 message TransferRequest {

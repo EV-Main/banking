@@ -2,7 +2,7 @@ import { useT } from "@evinvest/i18n/react";
 
 import { useEffect, useState, type FormEvent } from "react";
 
-import { Field, FieldLabel, Input, ResourceError, Skeleton } from "@evinvest/uikit";
+import { Field, FieldLabel, Input, InputGroup, InputGroupAddon, InputGroupInput, InputGroupText, ResourceError, Skeleton } from "@evinvest/uikit";
 
 import { isPositiveWireDecimal } from "@/shared/lib/money";
 import { networkLabel } from "@/shared/lib/rail";
@@ -66,8 +66,13 @@ export function WithdrawForm({ origin, draft, busy, error, onSubmit, onCancel }:
         <Input autoComplete="off" spellCheck={false} value={address} disabled={busy} onChange={(event) => setAddress(event.target.value)} />
       </Field>
       <Field className="flex flex-col gap-2">
-        <FieldLabel>{t("walletAction.moveAmount", "Amount, USDT")}</FieldLabel>
-        <Input inputMode="decimal" autoComplete="off" placeholder="0.00" value={amount} disabled={busy} aria-invalid={amount !== "" && !isPositiveWireDecimal(amount.trim())} onChange={(event) => setAmount(event.target.value)} />
+        <FieldLabel>{t("walletMfe.amount", "Amount")}</FieldLabel>
+        <InputGroup>
+          <InputGroupInput inputMode="decimal" autoComplete="off" placeholder="0.00" value={amount} disabled={busy} aria-invalid={amount !== "" && !isPositiveWireDecimal(amount.trim())} onChange={(event) => setAmount(event.target.value)} />
+          <InputGroupAddon align="inline-end">
+            <InputGroupText>USD</InputGroupText>
+          </InputGroupAddon>
+        </InputGroup>
       </Field>
       <IntentErrorAlert error={error} />
       <FormActions busy={busy} disabled={!valid} onCancel={onCancel} />

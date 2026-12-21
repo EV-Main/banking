@@ -344,6 +344,7 @@ impl OperationStore for PgScopeLedger {
 			destination_owner,
 			destination_scope,
 			live_operations: u32::try_from(live).unwrap_or(u32::MAX),
+			refunded: None,
 		};
 		// Held so the spendable the admission reads is not being spent under it; the request
 		// reserves nothing, so a request is only refused for a shortfall it has right now.

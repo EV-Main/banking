@@ -77,7 +77,7 @@ pub enum Operation {
 		created_at: i64,
 	},
 	/// What a draw the caller started took from `main` into its compartment, or (from the
-	/// compartment back to `main`) what a released hold gave back of it.
+	/// compartment back to `main`) what a released hold or a refund gave back of it.
 	Spill {
 		id: String,
 		from: Compartment,
@@ -97,6 +97,18 @@ pub enum Operation {
 	},
 	/// A scope's service taking held money from the caller's compartment.
 	Capture { id: String, scope: ScopeId, amount: Usdt, created_at: i64 },
+	/// Another user's held money a scope's service filled into the caller's compartment.
+	BookFill { id: String, scope: ScopeId, amount: Usdt, created_at: i64 },
+	/// A scope paying the caller's compartment: a payout, or (`refund`) a charge given back.
+	Payout {
+		id: Uuid,
+		scope: ScopeId,
+		amount: Usdt,
+		memo: String,
+		refund: bool,
+		state: MoveState,
+		created_at: i64,
+	},
 }
 
 impl Operation {
@@ -109,7 +121,9 @@ impl Operation {
 			| Self::Move { created_at, .. }
 			| Self::Spill { created_at, .. }
 			| Self::Charge { created_at, .. }
-			| Self::Capture { created_at, .. } => *created_at,
+			| Self::Capture { created_at, .. }
+			| Self::BookFill { created_at, .. }
+			| Self::Payout { created_at, .. } => *created_at,
 		}
 	}
 
@@ -123,6 +137,9 @@ impl Operation {
 			Self::Spill { .. } => "spill_return",
 			Self::Charge { .. } => "charge",
 			Self::Capture { .. } => "capture",
+			Self::BookFill { .. } => "book_fill",
+			Self::Payout { refund: false, .. } => "payout",
+			Self::Payout { refund: true, .. } => "refund",
 		}
 	}
 }

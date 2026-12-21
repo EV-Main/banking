@@ -13,7 +13,10 @@ import { ConfirmStep, firstPartyIntentClient, IntentErrorAlert, StepupSurface, u
 import type { PayableInvoice } from "@/shared/contracts";
 import { errorMessage } from "@/shared/lib/api-client";
 import { cn } from "@/shared/lib/cn";
-import { formatUsdt, toBaseUnits } from "@/views/wallet/lib/format";
+import { inUnits } from "@/entities/compartment/lib/units";
+import { formatUsd } from "@/shared/lib/money";
+import { toBaseUnits } from "@/views/wallet/lib/format";
+import { useScopeUnit } from "@/views/wallet/model/use-scope-unit";
 import { WALLET_CARD } from "@/views/wallet/ui/wallet-chrome";
 
 /**
@@ -50,6 +53,7 @@ function PayInvoice({ invoiceId, onPaid }: { invoiceId: string | null; onPaid: (
   const [reopened, setReopened] = useState(false);
 
   const phase = invoicePhase(invoice?.state);
+  const unit = useScopeUnit(invoice?.scope);
 
   useEffect(() => {
     if (invoiceId === null) return;
@@ -121,19 +125,20 @@ function PayInvoice({ invoiceId, onPaid }: { invoiceId: string | null; onPaid: (
     <div className={cn(WALLET_CARD, "flex flex-col gap-4 p-4.5 lg:p-6")}>
       <div className="flex flex-col gap-1">
         <span className="text-xs font-medium text-ink-soft">{invoice.display_name}</span>
-        <span className="text-2xl font-semibold text-ink">{formatUsdt(invoice.amount, locale)} USDT</span>
+        <span className="text-2xl font-semibold text-ink">{formatUsd(invoice.amount, locale)}</span>
+        {unit && <span className="text-xs text-ink-soft tabular-nums">{inUnits(invoice.amount ?? "0", unit, locale)}</span>}
         {invoice.memo ? <p className="text-sm text-ink-soft">{invoice.memo}</p> : null}
       </div>
 
       {phase === "payable" && !choosing ? (
-        <ConfirmStep kind="pay" controls={controls} />
+        <ConfirmStep kind="pay" controls={controls} unit={unit} />
       ) : phase === "payable" ? (
         <>
           <div role="group" aria-label={t("walletAction.payFrom", "Pay from")} className="flex flex-col gap-2">
             {sources.map((s) => (
               <Button key={s.key} type="button" variant="outline" aria-pressed={chosen === s.key} disabled={toBaseUnits(s.available) < amount || flow.phase === "creating"} onClick={() => setSource(s.key)} className={cn("justify-between", chosen === s.key && "border-ring")}>
                 <span>{s.label}</span>
-                <span>{formatUsdt(s.available, locale)}</span>
+                <span>{formatUsd(s.available, locale)}</span>
               </Button>
             ))}
           </div>

@@ -66,6 +66,22 @@ pub struct OutflowFacts {
 	pub destination_scope: Option<ScopeRecord>,
 	/// The caller's operations in the scope still awaiting their approval.
 	pub live_operations: u32,
+	/// A refund: the charge it names, held `FOR UPDATE`; `None` for any other outflow, or when
+	/// no charge has that id.
+	pub refunded: Option<RefundedCharge>,
+}
+
+/// A charge as a refund of it is checked: its terms, and what its refunds not failed gave back.
+#[derive(Clone, Debug)]
+pub struct RefundedCharge {
+	pub user: UserId,
+	pub client: ClientId,
+	pub scope: ScopeId,
+	pub amount: Usdt,
+	pub spilled: Usdt,
+	pub state: MoveState,
+	pub refunded: Usdt,
+	pub returned_to_main: Usdt,
 }
 
 /// Decides a payout under the store's locks and returns it, or refuses.
@@ -182,6 +198,7 @@ pub trait PayoutStore: Send + Sync {
 		terms: &str,
 		from: &ScopeAccountLabel,
 		subjects: &[String],
+		refund_of: Option<Uuid>,
 		admission: &dyn PayoutAdmission,
 	) -> Result<Recorded<RecordedPayout>, TransferError>;
 }
