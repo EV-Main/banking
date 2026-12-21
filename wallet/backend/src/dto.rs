@@ -207,6 +207,7 @@ pub struct Withdrawal {
 	pub net_amount: String,
 	pub state: String,
 	pub tx_ref: String,
+	pub release_at: Option<String>,
 }
 
 impl From<bk::Withdrawal> for Withdrawal {
@@ -220,6 +221,7 @@ impl From<bk::Withdrawal> for Withdrawal {
 			net_amount: w.net_amount,
 			state: w.state,
 			tx_ref: w.tx_ref,
+			release_at: w.release_at.map(|t| t.to_string()),
 		}
 	}
 }
@@ -514,6 +516,42 @@ list_dto! {
 	}
 }
 
+/// One end of a payment, as every approval surface describes it. `label` is the wording
+/// shared with the mails; the structured fields let a screen link to the account, and
+/// stay EMPTY (not `null`) where they do not apply, exactly as the proto carries them.
+#[derive(Default, Serialize)]
+pub struct PaymentEnd {
+	pub label: String,
+	/// `user` | `treasury`, or `external` for an address.
+	pub kind: String,
+	pub id: String,
+	pub network: String,
+	pub address: String,
+	/// What a person recognises this end BY: the receiving investor's masked mailbox. Never
+	/// part of the digest.
+	pub detail: String,
+}
+
+/// A payment out of the caller's own claim, as they are shown it to answer: the terms and
+/// nothing about the operator beyond a masked address. `decision` is `pending` until they
+/// answer; `invalidated` means the order can no longer be answered or executed.
+#[derive(Default, Serialize)]
+pub struct PaymentConfirmation {
+	pub payment_id: String,
+	pub state: String,
+	pub tier: String,
+	pub source: PaymentEnd,
+	pub destination: PaymentEnd,
+	pub amount: String,
+	pub reason: String,
+	pub payload_hash: String,
+	pub initiator_email: String,
+	pub expires_at: String,
+	pub decision: String,
+	pub invalidated: bool,
+	pub failure_reason: Option<String>,
+}
+
 // ── shared by the redacted surfaces ──────────────────────────────────────────
 
 /// A proto enum on the browser wire: the generated `as_str_name()` minus its
@@ -553,22 +591,6 @@ fn non_empty(value: String) -> Option<String> {
 	(!value.is_empty()).then_some(value)
 }
 
-/// One end of a payment, as every approval surface describes it. `label` is the wording
-/// shared with the mails; the structured fields let a screen link to the account, and
-/// stay EMPTY (not `null`) where they do not apply, exactly as the proto carries them.
-#[derive(Default, Serialize)]
-pub struct PaymentEnd {
-	pub label: String,
-	/// `user` | `treasury`, or `external` for an address.
-	pub kind: String,
-	pub id: String,
-	pub network: String,
-	pub address: String,
-	/// What a person recognises this end BY: the receiving investor's masked mailbox. Never
-	/// part of the digest.
-	pub detail: String,
-}
-
 impl From<bk::PaymentEnd> for PaymentEnd {
 	fn from(e: bk::PaymentEnd) -> Self {
 		Self {
@@ -580,26 +602,6 @@ impl From<bk::PaymentEnd> for PaymentEnd {
 			detail: e.detail,
 		}
 	}
-}
-
-/// A payment out of the caller's own claim, as they are shown it to answer: the terms and
-/// nothing about the operator beyond a masked address. `decision` is `pending` until they
-/// answer; `invalidated` means the order can no longer be answered or executed.
-#[derive(Default, Serialize)]
-pub struct PaymentConfirmation {
-	pub payment_id: String,
-	pub state: String,
-	pub tier: String,
-	pub source: PaymentEnd,
-	pub destination: PaymentEnd,
-	pub amount: String,
-	pub reason: String,
-	pub payload_hash: String,
-	pub initiator_email: String,
-	pub expires_at: String,
-	pub decision: String,
-	pub invalidated: bool,
-	pub failure_reason: Option<String>,
 }
 
 impl From<bk::PaymentConfirmation> for PaymentConfirmation {

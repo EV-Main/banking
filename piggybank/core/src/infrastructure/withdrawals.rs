@@ -17,6 +17,7 @@ use domain::{
 	withdrawals::{Withdrawal, WithdrawalId, WithdrawalSource, WithdrawalState},
 };
 use sqlx::{PgConnection, PgPool};
+use tonlib_core::TonAddress;
 use uuid::Uuid;
 
 use crate::{
@@ -30,12 +31,6 @@ use crate::{
 	},
 };
 
-const SELECT_BY_ID: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref FROM withdrawals WHERE id = $1";
-const SELECT_BY_ID_FOR_UPDATE: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref FROM withdrawals WHERE id = $1 FOR UPDATE";
-const SELECT_BY_KEY: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref FROM withdrawals WHERE user_id = $1 AND idempotency_key = $2";
-const SELECT_BY_USER: &str =
-	"SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref FROM withdrawals WHERE user_id = $1 AND source = 'user' ORDER BY created_at DESC";
-
 /// Why a queued withdrawal to a first-seen destination does not dispatch yet.
 pub const HELD_FOR_NEW_ADDRESS: &str = "the withdrawal is held until the new-address delay has passed";
 
@@ -43,6 +38,12 @@ pub const HELD_FOR_NEW_ADDRESS: &str = "the withdrawal is held until the new-add
 /// details changed after it was requested, so a person must look at it first. It stays
 /// `queued` (the user can cancel it; the reaper takes it at 24 h).
 pub const HELD_FOR_REVIEW: &str = "the withdrawal is held for review: the account's sign-in details changed after it was requested";
+
+const SELECT_BY_ID: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref, EXTRACT(EPOCH FROM release_at)::BIGINT AS release_at FROM withdrawals WHERE id = $1";
+const SELECT_BY_ID_FOR_UPDATE: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref, EXTRACT(EPOCH FROM release_at)::BIGINT AS release_at FROM withdrawals WHERE id = $1 FOR UPDATE";
+const SELECT_BY_KEY: &str = "SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref, EXTRACT(EPOCH FROM release_at)::BIGINT AS release_at FROM withdrawals WHERE user_id = $1 AND idempotency_key = $2";
+const SELECT_BY_USER: &str =
+	"SELECT id, source, user_id, payment_id, network, address, amount, fee, state, tx_ref, EXTRACT(EPOCH FROM release_at)::BIGINT AS release_at FROM withdrawals WHERE user_id = $1 AND source = 'user' ORDER BY created_at DESC";
 
 /// SQL boolean over `withdrawals w`: a held-address withdrawal (`release_at` set) requested
 /// before the owner's last credential change. A macro so the dispatcher's sweep and the
@@ -54,25 +55,30 @@ macro_rules! withdrawal_needs_review {
 	};
 }
 
-/// The address-book key of a destination. EVM addresses differ only in checksum case, so the
-/// book compares them lowercased — otherwise changing a letter's case would make a held
-/// address look released, or a released one look new. TRON base58 and TON friendly forms are
-/// case-sensitive and kept as written (TON's raw/friendly spellings of one account are not
-/// unified: a follow-up).
-pub fn book_key(network: Network, address: &WalletAddress) -> String {
-	match network {
-		Network::Bep20 | Network::Polygon => address.as_str().to_ascii_lowercase(),
-		Network::Trc20 | Network::Ton => address.as_str().to_owned(),
-	}
-}
-
 pub struct PgWithdrawals {
 	pool: PgPool,
 }
-
 impl PgWithdrawals {
 	pub fn new(pool: PgPool) -> Self {
 		Self { pool }
+	}
+}
+
+/// The address-book key of a destination. EVM addresses differ only in checksum case, so the
+/// book compares them lowercased — otherwise changing a letter's case would make a held
+/// address look released, or a released one look new. TON is keyed by its raw `wc:hash` form, so
+/// every friendly spelling (bounceable or not, standard or url-safe base64) is one entry. TRON
+/// base58 is case-sensitive and kept as written.
+fn book_key(network: Network, address: &WalletAddress) -> Result<String, DomainError> {
+	match network {
+		Network::Bep20 | Network::Polygon => Ok(address.as_str().to_ascii_lowercase()),
+		Network::Trc20 => Ok(address.as_str().to_owned()),
+		// `WalletAddress` checks the shape only; the checksum is first verified here.
+		Network::Ton => address
+			.as_str()
+			.parse::<TonAddress>()
+			.map(|ton| ton.to_hex())
+			.map_err(|err| DomainError::Validation(format!("invalid TON wallet address: {err}"))),
 	}
 }
 
@@ -97,6 +103,7 @@ struct WithdrawalRow {
 	fee: String,
 	state: String,
 	tx_ref: Option<String>,
+	release_at: Option<i64>,
 }
 
 impl WithdrawalRow {
@@ -120,6 +127,7 @@ impl WithdrawalRow {
 			fee,
 			WithdrawalState::parse(&self.state)?,
 			tx_ref,
+			self.release_at,
 		))
 	}
 }
@@ -147,7 +155,7 @@ async fn enter_address_book(conn: &mut PgConnection, user: UserId, withdrawal: &
 	)
 	.bind(user.raw())
 	.bind(withdrawal.network().as_str())
-	.bind(book_key(withdrawal.network(), withdrawal.address()))
+	.bind(book_key(withdrawal.network(), withdrawal.address())?)
 	.bind(hold_secs as f64)
 	.fetch_optional(&mut *conn)
 	.await
@@ -158,7 +166,7 @@ async fn enter_address_book(conn: &mut PgConnection, user: UserId, withdrawal: &
 	let held: bool = sqlx::query_scalar("SELECT release_at > now() FROM withdrawal_addresses WHERE user_id = $1 AND network = $2 AND address = $3")
 		.bind(user.raw())
 		.bind(withdrawal.network().as_str())
-		.bind(book_key(withdrawal.network(), withdrawal.address()))
+		.bind(book_key(withdrawal.network(), withdrawal.address())?)
 		.fetch_one(&mut *conn)
 		.await
 		.map_err(repo_err)?;
@@ -173,17 +181,25 @@ async fn forget_unreleased_address(conn: &mut PgConnection, withdrawal: &Withdra
 	let Some(user) = withdrawal.user() else {
 		return Ok(());
 	};
-	sqlx::query(
-		"DELETE FROM withdrawal_addresses a WHERE a.user_id = $1 AND a.network = $2 AND a.address = $3 AND a.release_at > now() \
-		 AND NOT EXISTS (SELECT 1 FROM withdrawals w WHERE w.user_id = a.user_id AND w.network = a.network AND w.state = 'completed' \
-		   AND CASE WHEN w.network IN ('bep20', 'polygon') THEN lower(w.address) ELSE w.address END = a.address)",
-	)
-	.bind(user.raw())
-	.bind(withdrawal.network().as_str())
-	.bind(book_key(withdrawal.network(), withdrawal.address()))
-	.execute(&mut *conn)
-	.await
-	.map_err(repo_err)?;
+	let key = book_key(withdrawal.network(), withdrawal.address())?;
+	let paid: Vec<String> = sqlx::query_scalar("SELECT address FROM withdrawals WHERE user_id = $1 AND network = $2 AND state = 'completed'")
+		.bind(user.raw())
+		.bind(withdrawal.network().as_str())
+		.fetch_all(&mut *conn)
+		.await
+		.map_err(repo_err)?;
+	for address in paid {
+		if book_key(withdrawal.network(), &WalletAddress::parse(withdrawal.network(), &address)?)? == key {
+			return Ok(());
+		}
+	}
+	sqlx::query("DELETE FROM withdrawal_addresses WHERE user_id = $1 AND network = $2 AND address = $3 AND release_at > now()")
+		.bind(user.raw())
+		.bind(withdrawal.network().as_str())
+		.bind(key)
+		.execute(&mut *conn)
+		.await
+		.map_err(repo_err)?;
 	Ok(())
 }
 
@@ -369,7 +385,7 @@ impl WithdrawalRepository for PgWithdrawals {
 			.bind(withdrawal.id().raw())
 			.bind(user.raw())
 			.bind(withdrawal.network().as_str())
-			.bind(book_key(withdrawal.network(), withdrawal.address()))
+			.bind(book_key(withdrawal.network(), withdrawal.address())?)
 			.execute(&mut *tx)
 			.await
 			.map_err(repo_err)?;
@@ -387,7 +403,7 @@ impl WithdrawalRepository for PgWithdrawals {
 		let row: Option<bool> = sqlx::query_scalar("SELECT release_at > now() FROM withdrawal_addresses WHERE user_id = $1 AND network = $2 AND address = $3")
 			.bind(user.raw())
 			.bind(network.as_str())
-			.bind(book_key(network, address))
+			.bind(book_key(network, address)?)
 			.fetch_optional(&self.pool)
 			.await
 			.map_err(repo_err)?;

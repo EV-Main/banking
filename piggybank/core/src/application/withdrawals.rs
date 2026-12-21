@@ -53,6 +53,11 @@ pub const OUTFLOWS_PAUSED: &str = "money movements are temporarily paused (read-
 /// `frozen OR disabled` fold. Shared for the same reason as [`OUTFLOWS_PAUSED`].
 pub const ACCOUNT_FROZEN: &str = "account is frozen";
 
+/// Longest idempotency key accepted, in bytes (`wallet.proto`).
+pub const MAX_IDEMPOTENCY_KEY: usize = 128;
+
+const INSUFFICIENT_TO_WITHDRAW: &str = "insufficient available balance to withdraw";
+
 /// The driven ports the withdrawal write-path borrows: the aggregate's repository, the
 /// ledger both Read-First checks read, the custody gateway the rail-liquidity check asks,
 /// and the relay nudged once the control-plane commit lands. Exactly the set
@@ -122,9 +127,6 @@ pub async fn request_withdrawal(
 	let source = WithdrawalSource::User(user);
 	open_withdrawal(ports, id, source, network, address, amount, Opening::Immediate).await
 }
-
-/// Longest idempotency key accepted, in bytes (`wallet.proto`).
-pub const MAX_IDEMPOTENCY_KEY: usize = 128;
 
 /// [`request_withdrawal`] under a client-minted idempotency key, unique per user (the withdraw
 /// page mints one per load). A repeat with the same terms returns the first withdrawal as it
@@ -214,15 +216,6 @@ pub async fn request_withdrawal_screened(
 	.await
 }
 
-/// The first withdrawal under a key, if the repeat asks for the same thing.
-fn replay(first: Withdrawal, network: Network, address: &WalletAddress, amount: Usdt) -> Result<Withdrawal, DomainError> {
-	if first.network() == network && first.address() == address && first.amount() == amount {
-		Ok(first)
-	} else {
-		Err(DomainError::Conflict("idempotency_key was already used for a different withdrawal".into()))
-	}
-}
-
 /// [`request_withdrawal`], except that the withdrawal is ALWAYS left `Queued` for the
 /// dispatcher, however liquid the rail is right now.
 ///
@@ -252,16 +245,6 @@ pub async fn queue_withdrawal(
 	open_withdrawal(ports, id, source, network, address, amount, Opening::Queued).await
 }
 
-/// The user-facing admission gates, on their own: the rail is run, the account is not
-/// frozen, and the verification floor admits it. Shared by [`request_withdrawal`] and the payment
-/// order's open-time pre-check, so an L1 payment out of an investor's claim is refused at
-/// open for exactly the reasons its execution would refuse it 72 hours later.
-async fn admit_user_withdrawal(gates: &AdmissionGates<'_>, user: UserId, network: Network) -> Result<(), DomainError> {
-	require_configured(gates.configured, network)?;
-	require_unfrozen_rail(gates.policy, network).await?;
-	admit_user_account(gates, user).await
-}
-
 /// The account half of the admission gates — the freeze and the verification floor, with
 /// no rail in the question. On its own so a payment order can run it over an INTERNAL
 /// destination too: a hop from one investor's claim to another's is that investor moving
@@ -286,16 +269,6 @@ pub async fn admit_user_account(gates: &AdmissionGates<'_>, user: UserId) -> Res
 		return Err(DomainError::Forbidden("identity verification required to withdraw".into()));
 	}
 	Ok(())
-}
-
-/// The caller's money-out standing, with a missing row reported as the user not existing —
-/// at admission nothing has been reserved yet, so "no such user" is the honest answer,
-/// unlike the fail-closed refusal [`require_dispatchable`] gives the same `None`.
-async fn policy_standing(gates: &AdmissionGates<'_>, user: UserId) -> Result<PayoutStanding, DomainError> {
-	gates.policy.standing(user).await?.ok_or_else(|| DomainError::NotFound {
-		entity: "user",
-		id: user.to_string(),
-	})
 }
 
 /// Would this user withdrawal be accepted *right now*, without recording anything? Run by
@@ -336,6 +309,120 @@ pub async fn check_treasury_withdrawal(ledger: &dyn Ledger, gates: &AdmissionGat
 	let source = WithdrawalSource::Treasury { payment: PaymentId::new() };
 	Withdrawal::request(WithdrawalId::new(), source, network, address, amount, WithdrawalPolicy::fee_for(source, network))?;
 	require_solvent(ledger, source, amount).await
+}
+
+/// The global outflow pause — the read-only kill-switch — as a gate.
+///
+/// Public so the dispatcher can short-circuit a whole sweep on it. That is not a second
+/// copy of the rule: [`dispatch_withdrawal`] calls this same function per withdrawal and
+/// is the only thing standing between a queued row and the chain. The sweep's early exit
+/// exists so a backlog of N under an operator pause costs one read and one log line every
+/// interval instead of N of each.
+pub async fn require_outflows_enabled(policy: &dyn OutflowPolicy) -> Result<(), DomainError> {
+	if policy.outflows_paused().await? {
+		return Err(DomainError::Precondition(OUTFLOWS_PAUSED.into()));
+	}
+	Ok(())
+}
+
+/// Dispatch a queued withdrawal to custody (the dispatcher worker / admin): the chosen
+/// rail now has liquidity, so the relay broadcasts. Refused — left queued, still
+/// user-cancellable — when the outflow policy no longer permits the payout (see
+/// [`require_dispatchable`]) or when the rail treasury provably lacks the net on-chain (a
+/// dispatch would only park at the custody backstop). `None`/`Err` from the chain view
+/// reads dispatch as before: the operator RPC is backed by human judgment, and stub rails
+/// stay operator-settled. Idempotent.
+///
+/// This is where the policy lives *because* this is the single funnel every payout passes
+/// through — the sweep and the admin RPC both call it, so neither can inherit a weaker
+/// rule than the other.
+pub async fn dispatch_withdrawal(
+	withdrawals: &dyn WithdrawalRepository,
+	custody: &dyn Custody,
+	policy: &dyn OutflowPolicy,
+	gate: KycGate,
+	relay: &Notify,
+	id: WithdrawalId,
+) -> Result<Withdrawal, DomainError> {
+	let existing = withdrawals.find_by_id(id).await?.ok_or_else(|| DomainError::NotFound {
+		entity: "withdrawal",
+		id: id.to_string(),
+	})?;
+	require_dispatchable(policy, gate, &existing).await?;
+	if let Ok(Some(onchain)) = custody.treasury_liquidity(existing.network()).await
+		&& onchain < existing.net_amount()
+	{
+		return Err(DomainError::Validation("rail treasury underfunded on-chain — withdrawal left queued".into()));
+	}
+	let withdrawal = withdrawals.dispatch(id).await?;
+	relay.notify_one();
+	Ok(withdrawal)
+}
+
+/// Cancel a still-queued withdrawal (the calling user): voids the reservation,
+/// refunding in full. Ownership is checked here; the aggregate refuses to cancel once
+/// the withdrawal is processing (a broadcast may have landed).
+pub async fn cancel_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId, user: UserId) -> Result<Withdrawal, DomainError> {
+	let existing = withdrawals.find_by_id(id).await?.ok_or_else(|| DomainError::NotFound {
+		entity: "withdrawal",
+		id: id.to_string(),
+	})?;
+	if existing.user() != Some(user) {
+		return Err(DomainError::Forbidden("not your withdrawal".into()));
+	}
+	let withdrawal = withdrawals.cancel(id).await?;
+	relay.notify_one();
+	Ok(withdrawal)
+}
+
+/// Settle a confirmed withdrawal (operator/watcher): records the chain `tx_ref` and
+/// posts the reservation, moving the net out of custody. Idempotent.
+pub async fn settle_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId, tx_ref: TxRef) -> Result<Withdrawal, DomainError> {
+	let withdrawal = withdrawals.settle(id, tx_ref).await?;
+	relay.notify_one();
+	Ok(withdrawal)
+}
+
+/// Fail a processing withdrawal (operator/watcher): voids the reservation, refunding
+/// the user. Only safe when the broadcast certainly did not reach the chain.
+pub async fn fail_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId) -> Result<Withdrawal, DomainError> {
+	let withdrawal = withdrawals.fail(id).await?;
+	relay.notify_one();
+	Ok(withdrawal)
+}
+
+/// The calling user's withdrawals (projection), newest first.
+pub async fn list_withdrawals(withdrawals: &dyn WithdrawalRepository, user: UserId) -> Result<Vec<Withdrawal>, DomainError> {
+	withdrawals.list_by_user(user).await
+}
+
+/// The first withdrawal under a key, if the repeat asks for the same thing.
+fn replay(first: Withdrawal, network: Network, address: &WalletAddress, amount: Usdt) -> Result<Withdrawal, DomainError> {
+	if first.network() == network && first.address() == address && first.amount() == amount {
+		Ok(first)
+	} else {
+		Err(DomainError::Conflict("idempotency_key was already used for a different withdrawal".into()))
+	}
+}
+
+/// The user-facing admission gates, on their own: the rail is run, the account is not
+/// frozen, and the verification floor admits it. Shared by [`request_withdrawal`] and the payment
+/// order's open-time pre-check, so an L1 payment out of an investor's claim is refused at
+/// open for exactly the reasons its execution would refuse it 72 hours later.
+async fn admit_user_withdrawal(gates: &AdmissionGates<'_>, user: UserId, network: Network) -> Result<(), DomainError> {
+	require_configured(gates.configured, network)?;
+	require_unfrozen_rail(gates.policy, network).await?;
+	admit_user_account(gates, user).await
+}
+
+/// The caller's money-out standing, with a missing row reported as the user not existing —
+/// at admission nothing has been reserved yet, so "no such user" is the honest answer,
+/// unlike the fail-closed refusal [`require_dispatchable`] gives the same `None`.
+async fn policy_standing(gates: &AdmissionGates<'_>, user: UserId) -> Result<PayoutStanding, DomainError> {
+	gates.policy.standing(user).await?.ok_or_else(|| DomainError::NotFound {
+		entity: "user",
+		id: user.to_string(),
+	})
 }
 
 /// Rail gate — the withdrawable view no longer offers an unconfigured rail, but a direct
@@ -422,7 +509,11 @@ async fn open_withdrawal(
 		return match ports.withdrawals.open_screened(&mut withdrawal, &guard, key, screening).await? {
 			Opened::Recorded { .. } => {
 				ports.relay.notify_one();
-				Ok(withdrawal)
+				// The stored row carries the `release_at` the repository stamped in the same transaction.
+				ports.withdrawals.find_by_id(withdrawal.id()).await?.ok_or_else(|| DomainError::NotFound {
+					entity: "withdrawal",
+					id: withdrawal.id().to_string(),
+				})
 			}
 			Opened::Replayed(first) => replay(first, network, withdrawal.address(), amount),
 		};
@@ -438,8 +529,6 @@ async fn open_withdrawal(
 	ports.relay.notify_one();
 	Ok(withdrawal)
 }
-
-const INSUFFICIENT_TO_WITHDRAW: &str = "insufficient available balance to withdraw";
 
 /// Read-First #2 — rail liquidity: dispatchable liquidity is `min(TB rail, on-chain
 /// treasury)`. The TB `wallet:<net>` balance alone over-counts — it includes confirmed
@@ -459,20 +548,6 @@ async fn rail_covers(ports: &WithdrawalPorts<'_>, network: Network, net: Usdt) -
 			false
 		}
 	})
-}
-
-/// The global outflow pause — the read-only kill-switch — as a gate.
-///
-/// Public so the dispatcher can short-circuit a whole sweep on it. That is not a second
-/// copy of the rule: [`dispatch_withdrawal`] calls this same function per withdrawal and
-/// is the only thing standing between a queued row and the chain. The sweep's early exit
-/// exists so a backlog of N under an operator pause costs one read and one log line every
-/// interval instead of N of each.
-pub async fn require_outflows_enabled(policy: &dyn OutflowPolicy) -> Result<(), DomainError> {
-	if policy.outflows_paused().await? {
-		return Err(DomainError::Precondition(OUTFLOWS_PAUSED.into()));
-	}
-	Ok(())
 }
 
 /// The outflow policy gate, re-evaluated at the moment of dispatch rather than trusted
@@ -503,75 +578,4 @@ async fn require_dispatchable(policy: &dyn OutflowPolicy, gate: KycGate, withdra
 		return Err(DomainError::Forbidden("identity verification required to withdraw".into()));
 	}
 	Ok(())
-}
-
-/// Dispatch a queued withdrawal to custody (the dispatcher worker / admin): the chosen
-/// rail now has liquidity, so the relay broadcasts. Refused — left queued, still
-/// user-cancellable — when the outflow policy no longer permits the payout (see
-/// [`require_dispatchable`]) or when the rail treasury provably lacks the net on-chain (a
-/// dispatch would only park at the custody backstop). `None`/`Err` from the chain view
-/// reads dispatch as before: the operator RPC is backed by human judgment, and stub rails
-/// stay operator-settled. Idempotent.
-///
-/// This is where the policy lives *because* this is the single funnel every payout passes
-/// through — the sweep and the admin RPC both call it, so neither can inherit a weaker
-/// rule than the other.
-pub async fn dispatch_withdrawal(
-	withdrawals: &dyn WithdrawalRepository,
-	custody: &dyn Custody,
-	policy: &dyn OutflowPolicy,
-	gate: KycGate,
-	relay: &Notify,
-	id: WithdrawalId,
-) -> Result<Withdrawal, DomainError> {
-	let existing = withdrawals.find_by_id(id).await?.ok_or_else(|| DomainError::NotFound {
-		entity: "withdrawal",
-		id: id.to_string(),
-	})?;
-	require_dispatchable(policy, gate, &existing).await?;
-	if let Ok(Some(onchain)) = custody.treasury_liquidity(existing.network()).await
-		&& onchain < existing.net_amount()
-	{
-		return Err(DomainError::Validation("rail treasury underfunded on-chain — withdrawal left queued".into()));
-	}
-	let withdrawal = withdrawals.dispatch(id).await?;
-	relay.notify_one();
-	Ok(withdrawal)
-}
-
-/// Cancel a still-queued withdrawal (the calling user): voids the reservation,
-/// refunding in full. Ownership is checked here; the aggregate refuses to cancel once
-/// the withdrawal is processing (a broadcast may have landed).
-pub async fn cancel_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId, user: UserId) -> Result<Withdrawal, DomainError> {
-	let existing = withdrawals.find_by_id(id).await?.ok_or_else(|| DomainError::NotFound {
-		entity: "withdrawal",
-		id: id.to_string(),
-	})?;
-	if existing.user() != Some(user) {
-		return Err(DomainError::Forbidden("not your withdrawal".into()));
-	}
-	let withdrawal = withdrawals.cancel(id).await?;
-	relay.notify_one();
-	Ok(withdrawal)
-}
-
-/// Settle a confirmed withdrawal (operator/watcher): records the chain `tx_ref` and
-/// posts the reservation, moving the net out of custody. Idempotent.
-pub async fn settle_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId, tx_ref: TxRef) -> Result<Withdrawal, DomainError> {
-	let withdrawal = withdrawals.settle(id, tx_ref).await?;
-	relay.notify_one();
-	Ok(withdrawal)
-}
-
-/// Fail a processing withdrawal (operator/watcher): voids the reservation, refunding
-/// the user. Only safe when the broadcast certainly did not reach the chain.
-pub async fn fail_withdrawal(withdrawals: &dyn WithdrawalRepository, relay: &Notify, id: WithdrawalId) -> Result<Withdrawal, DomainError> {
-	let withdrawal = withdrawals.fail(id).await?;
-	relay.notify_one();
-	Ok(withdrawal)
-}
-
-/// The calling user's withdrawals (projection), newest first.
-pub async fn list_withdrawals(withdrawals: &dyn WithdrawalRepository, user: UserId) -> Result<Vec<Withdrawal>, DomainError> {
-	withdrawals.list_by_user(user).await
 }

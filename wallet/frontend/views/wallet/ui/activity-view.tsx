@@ -10,6 +10,7 @@ import { cancelWithdrawal, depositsResource, withdrawalsResource } from "@/entit
 import type { Deposit, Withdrawal } from "@/shared/contracts";
 import { errorMessage } from "@/shared/lib/api-client";
 import { cn } from "@/shared/lib/cn";
+import { formatMoment } from "@/shared/lib/datetime";
 import { useResource } from "@/shared/lib/resource";
 import { NetworkMark } from "@/shared/ui/icons/networks";
 import { StaggerItem } from "@/shared/ui/motion";
@@ -192,7 +193,11 @@ function buildEntries(withdrawals: Withdrawal[], deposits: Deposit[], t: Transla
     id: w.id ?? "",
     network: w.network ?? "",
     title: shortAddress(w.address),
-    sub: w.tx_ref ? t("wallet.txRef", "tx {ref}", { ref: shortAddress(w.tx_ref) }) : t("wallet.railUsdt", "{network} · USDT", { network: networkLabel(w.network) }),
+    sub: w.tx_ref
+      ? t("wallet.txRef", "tx {ref}", { ref: shortAddress(w.tx_ref) })
+      : w.state === "queued" && Number(w.release_at) * 1000 > Date.now()
+        ? t("wallet.heldUntil", "held until {time}", { time: formatMoment(String(w.release_at), locale) })
+        : t("wallet.railUsdt", "{network} · USDT", { network: networkLabel(w.network) }),
     amount: `−${formatUsdt(w.amount, locale)} USDT`,
     state: w.state ?? "queued",
     stateText: stateLabel(w.state ?? "queued", t),

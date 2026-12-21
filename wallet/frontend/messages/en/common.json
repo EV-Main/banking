@@ -236,6 +236,7 @@
   "wallet.destinationCaps": "DESTINATION",
   "wallet.evmSiblingHazard": "This {network} address is not your {siblings} address — even though both start with 0x. USDT sent on {siblingsOr} will not be credited.",
   "wallet.exceedsInstant": "~{amount} USDT exceeds instant {network} liquidity and will be queued until the network is topped up.",
+  "wallet.heldUntil": "held until {time}",
   "wallet.minInstantQueued": "Min {min} USDT · instant {network} {instant} · rest queued",
   "wallet.networkCaps": "NETWORK",
   "wallet.networkFee": "Network fee",

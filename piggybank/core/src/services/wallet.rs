@@ -203,5 +203,6 @@ pub(crate) fn withdrawal_to_proto(withdrawal: &Withdrawal) -> pb::Withdrawal {
 		net_amount: withdrawal.net_amount().to_decimal_string(),
 		state: withdrawal.state().as_str().to_owned(),
 		tx_ref: withdrawal.tx_ref().map(|tx_ref| tx_ref.as_str().to_owned()).unwrap_or_default(),
+		release_at: withdrawal.release_at(),
 	}
 }

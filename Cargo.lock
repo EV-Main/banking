@@ -3838,6 +3838,7 @@ dependencies = [
  "tonic 0.14.6",
  "tonic-health",
  "tonic-web",
+ "tonlib-core",
  "tower",
  "tower-http",
  "tracing",
