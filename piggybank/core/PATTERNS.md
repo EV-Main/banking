@@ -514,7 +514,7 @@ compartment). Settle it by hand: look the transfer id (`uuid_v5(charge_id, "scop
 on the ledger — present: `UPDATE scope_charges SET state='posted'` and unpark; absent: unpark
 (it posts, or expires after the hour) or `UPDATE ... SET state='failed', failure_reason='manual'`.
 
-**Spill** (`MandateOperation::Spill`, migration 0074). A compartment is the user's allocation to a
+**Spill** (`MandateOperation::Spill`, migration 0075). A compartment is the user's allocation to a
 scope: what runs without them. A `Reserve` or `Charge` the client marks `started_by_person`, under
 a mandate listing SPILL (only beside RESERVE or CHARGE), takes the compartment's shortfall
 (`amount − spendable`) from `main` — in the draw's own chain, so both land or neither:

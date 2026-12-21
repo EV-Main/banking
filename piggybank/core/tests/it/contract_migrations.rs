@@ -889,8 +889,6 @@ async fn the_contract_archives_v2_20_history_and_every_live_row_parses() {
 	assert_eq!(deposits.list_by_user(history.investor).await.unwrap().len(), 1, "the live deposit, not the seed");
 	let live: Vec<String> = sqlx::query_scalar("SELECT tx_ref FROM deposits").fetch_all(&pool).await.unwrap();
 	assert_eq!(live, vec![history.live_deposit.as_str().to_owned()], "the gate keeps the live deposit");
-	let feed = PgOperationFeed::new(pool.clone()).list_by_user(history.investor, 50).await.expect("the operations feed loads");
-	assert_eq!(feed.operations.len(), 2, "one deposit and one withdrawal");
 	let users = PgUsers::new(pool.clone());
 	for user in [history.investor, history.other] {
 		users.find_by_id(user).await.unwrap().expect("the user loads");
@@ -997,6 +995,11 @@ async fn the_contract_archives_v2_20_history_and_every_live_row_parses() {
 		assert!(live, "{table}: the settle paid the treasury, so it stays live");
 		every_event_parses(&pool, table).await;
 	}
+
+	// (f) The feed reads columns later migrations add.
+	sqlx::migrate!().run(&pool).await.expect("the later migrations apply over the contract");
+	let feed = PgOperationFeed::new(pool.clone()).list_by_user(history.investor, 50).await.expect("the operations feed loads");
+	assert_eq!(feed.operations.len(), 2, "one deposit and one withdrawal");
 }
 
 async fn roll_back(pool: &PgPool) {

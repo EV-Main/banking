@@ -366,7 +366,7 @@ mod tests {
 		}
 		let main = MandateTerms::new(UserId::new(), ScopeId::main(), ClientId::parse("invest").unwrap(), caps("1", "1", "1", None), &[Reserve], None);
 		assert!(main.is_err());
-		let ordered = terms(caps("1", "1", "1", Some("1")), &[BookFill, Charge, Reserve], Some(10)).unwrap();
+		let ordered = terms(caps("1", "1", "1", Some("1")), &[Spill, BookFill, Charge, Reserve], Some(10)).unwrap();
 		assert_eq!(ordered.operations, MandateOperation::ALL, "stored in one order, so a repeat compares equal");
 		assert!(ordered.check_expiry(10).is_err() && ordered.check_expiry(9).is_ok());
 	}

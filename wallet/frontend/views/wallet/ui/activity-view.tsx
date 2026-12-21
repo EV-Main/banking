@@ -26,6 +26,8 @@ const PAGE = 50;
 
 type Filter = "all" | OperationGroup;
 
+const releasesLater = (at: unknown) => Number(at) * 1000 > Date.now();
+
 export function ActivityView() {
   const t = useT();
   useFirstDepositSignal();
@@ -40,10 +42,10 @@ export function ActivityView() {
   const compartments = useResource(compartmentsResource);
   // The feed has no release time; a queued withdrawal's comes from the withdrawals read.
   const withdrawals = useResource(withdrawalsResource);
-  const releaseAt = new Map((withdrawals.data ?? []).map((w) => [w.id ?? "", w.release_at]));
+  const releaseAt = new Map((withdrawals.data?.withdrawals ?? []).map((w) => [w.id ?? "", w.release_at]));
   const held = (id: string) => {
     const at = releaseAt.get(id);
-    return Number(at) * 1000 > Date.now() ? t("wallet.heldUntil", "held until {time}", { time: formatMoment(String(at), locale) }) : null;
+    return releasesLater(at) ? t("wallet.heldUntil", "held until {time}", { time: formatMoment(String(at), locale) }) : null;
   };
 
   const cancel = async (id: string) => {
