@@ -40,6 +40,19 @@ export interface RemoteElementProps {
   fallback?: ReactNode;
 }
 
+type ScriptUrlPolicy = { createScriptURL(url: string): unknown };
+const POLICY = Symbol.for("banking.remote-element.policy");
+
+// A host enforcing Trusted Types takes no string as `script.src`; the policy hands out what the allow-list clears.
+// One per page: the name cannot be created twice, and the module may be bundled more than once.
+const shared = globalThis as { trustedTypes?: { createPolicy(name: string, rules: { createScriptURL(url: string): string }): ScriptUrlPolicy }; [POLICY]?: ScriptUrlPolicy };
+shared[POLICY] ??= shared.trustedTypes?.createPolicy("banking-remote-element", {
+  createScriptURL: (url) => {
+    if (!isAllowedScriptUrl(url)) throw new TypeError(`banking-remote-element: ${url} is off the allow-list`);
+    return url;
+  },
+});
+
 // Stable empty defaults so the attribute/event effects don't re-run on every render.
 const NO_ATTRS: Record<string, string | number | boolean | object> = {};
 const NO_EVENTS: Record<string, (detail: unknown) => void> = {};
@@ -73,7 +86,7 @@ export function RemoteElement({ tag, scriptUrl, integrity, attributes = NO_ATTRS
 
     const script = document.createElement("script");
     script.type = "module";
-    script.src = scriptUrl;
+    script.src = (shared[POLICY]?.createScriptURL(scriptUrl) as string | undefined) ?? scriptUrl;
     if (integrity) script.integrity = integrity;
     script.crossOrigin = "anonymous";
     script.dataset.mfe = tag;
