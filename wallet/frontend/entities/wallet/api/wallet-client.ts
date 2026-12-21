@@ -4,7 +4,7 @@
 // the BFF holds them.
 
 import { getJson, postJson } from "@/shared/lib/api-client";
-import type { DepositAddress, DepositList, Wallet, Withdrawal, WithdrawalList } from "@/shared/contracts";
+import type { DepositAddress, DepositList, OperationList, Wallet, Withdrawal, WithdrawalList } from "@/shared/contracts";
 
 export function fetchWallet(): Promise<Wallet> {
   return getJson<Wallet>("/api/wallet");
@@ -20,6 +20,10 @@ export function fetchWithdrawals(): Promise<WithdrawalList> {
 
 export function fetchDeposits(): Promise<DepositList> {
   return getJson<DepositList>("/api/wallet/deposits");
+}
+
+export function fetchOperations(limit: number): Promise<OperationList> {
+  return getJson<OperationList>(`/api/operations?limit=${limit}`);
 }
 
 export function cancelWithdrawal(withdrawalId: string): Promise<Withdrawal> {

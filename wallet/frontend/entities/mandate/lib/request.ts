@@ -67,7 +67,7 @@ export function isUnavailable(error: unknown): boolean {
   return typeof error === "object" && error !== null && Reflect.get(error, "status") === 404;
 }
 
-const KNOWN_OPERATIONS: readonly string[] = ["reserve", "charge", "book_fill"];
+const KNOWN_OPERATIONS: readonly string[] = ["reserve", "charge", "book_fill", "spill"];
 
 /**
  * Whether a request is safe to put in front of the reader. Fails closed: an operation this

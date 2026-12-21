@@ -77,7 +77,7 @@ function ReviewStep<K extends IntentKind>({ kind, review, controls }: StepProps<
         ) : (
           <Button type="button" onClick={controls.confirm} disabled={busy} aria-busy={busy}>
             {busy ? <Spinner aria-hidden /> : null}
-            {t("walletIntent.confirm", "Confirm")}
+            {kind === "mandate" ? t("walletAction.grantNow", "Allow") : t("walletIntent.confirm", "Confirm")}
           </Button>
         )}
         <Button type="button" variant="outline" onClick={controls.edit} disabled={busy}>

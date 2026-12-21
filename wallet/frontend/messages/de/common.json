@@ -675,10 +675,6 @@
     "en": "Withdraw USDT",
     "t": "USDT auszahlen"
   },
-  "wallet.activitySub": {
-    "en": "Deposits and withdrawals — queued, processing, completed",
-    "t": "Ein- und Auszahlungen — wartend, in Arbeit, ausgeführt"
-  },
   "wallet.amountCaps": {
     "en": "AMOUNT",
     "t": "BETRAG"
@@ -738,10 +734,6 @@
   "wallet.destinationAddressCaps": {
     "en": "DESTINATION ADDRESS",
     "t": "EMPFÄNGERADRESSE"
-  },
-  "wallet.destinationCaps": {
-    "en": "DESTINATION",
-    "t": "EMPFÄNGER"
   },
   "wallet.evmSiblingHazard": {
     "en": "This {network} address is not your {siblings} address — even though both start with 0x. USDT sent on {siblingsOr} will not be credited.",
@@ -803,10 +795,6 @@
     "en": "Only send USDT on the {network} network to this address. Funds sent on any other network will be lost permanently.",
     "t": "Senden Sie an diese Adresse ausschließlich USDT über das {network}-Netzwerk. Über ein anderes Netzwerk gesendete Mittel sind dauerhaft verloren."
   },
-  "wallet.railUsdt": {
-    "en": "{network} · USDT",
-    "t": "{network} · USDT"
-  },
   "wallet.reviewWithdrawal": {
     "en": "Review withdrawal",
     "t": "Auszahlung prüfen"
@@ -814,14 +802,6 @@
   "wallet.selectNetwork": {
     "en": "SELECT NETWORK",
     "t": "NETZWERK WÄHLEN"
-  },
-  "wallet.statusCaps": {
-    "en": "STATUS",
-    "t": "STATUS"
-  },
-  "wallet.txRef": {
-    "en": "tx {ref}",
-    "t": "Tx {ref}"
   },
   "wallet.withdrawSub": {
     "en": "Send funds to an external address — one balance, any network",
@@ -1155,10 +1135,6 @@
     "en": "Available: {amount}",
     "t": "Verfügbar: {amount}"
   },
-  "walletAction.moveDirection": {
-    "en": "Direction",
-    "t": "Richtung"
-  },
   "walletAction.moveExceeds": {
     "en": "That is more than is available.",
     "t": "Das ist mehr, als verfügbar ist."
@@ -1167,29 +1143,9 @@
     "en": "The move did not go through. Nothing was moved — you can try again.",
     "t": "Die Übertragung ist nicht durchgegangen. Es wurde nichts bewegt — Sie können es erneut versuchen."
   },
-  "walletAction.moveIn": {
-    "en": "Main → {scope}",
-    "t": "Hauptkonto → {scope}"
-  },
   "walletAction.moveNoScopes": {
     "en": "There is no balance to move to or from yet.",
     "t": "Es gibt noch kein Guthaben, auf das oder von dem übertragen werden kann."
-  },
-  "walletAction.moveNow": {
-    "en": "Move",
-    "t": "Übertragen"
-  },
-  "walletAction.moveOut": {
-    "en": "{scope} → Main",
-    "t": "{scope} → Hauptkonto"
-  },
-  "walletAction.moveScope": {
-    "en": "Balance",
-    "t": "Guthaben"
-  },
-  "walletAction.moveTitle": {
-    "en": "Move funds",
-    "t": "Guthaben verschieben"
   },
   "walletAction.opBookFill": {
     "en": "Settle trades with other users",
@@ -1235,18 +1191,6 @@
     "en": "Until you end it",
     "t": "Bis Sie es beenden"
   },
-  "walletMfe.available": {
-    "en": "Available",
-    "t": "Verfügbar"
-  },
-  "walletMfe.compartments": {
-    "en": "In compartments",
-    "t": "In Unterkonten"
-  },
-  "walletMfe.compartmentsDesc": {
-    "en": "Across all services; moves to and from main are instant",
-    "t": "Über alle Dienste; Verschiebungen zum und vom Hauptkonto erfolgen sofort"
-  },
   "walletMfe.history": {
     "en": "Recent activity",
     "t": "Letzte Aktivitäten"
@@ -1256,20 +1200,12 @@
     "t": "Noch keine Aktivitäten"
   },
   "walletMfe.historyEmptyDesc": {
-    "en": "Deposits and withdrawals will show up here.",
-    "t": "Einzahlungen und Auszahlungen erscheinen hier."
-  },
-  "walletMfe.main": {
-    "en": "Main account",
-    "t": "Hauptkonto"
+    "en": "Deposits, withdrawals and transfers will show up here.",
+    "t": "Einzahlungen, Auszahlungen und Überträge erscheinen hier."
   },
   "walletMfe.mainDesc": {
     "en": "Deposits and withdrawals go through here",
     "t": "Ein- und Auszahlungen laufen über dieses Konto"
-  },
-  "walletMfe.move": {
-    "en": "Move funds",
-    "t": "Verschieben"
   },
   "walletMfe.payInvoice": {
     "en": "Pay invoice",
@@ -1320,8 +1256,8 @@
     "t": "Ihre Aktivitäten konnten nicht geladen werden."
   },
   "walletMfe.allActivity": {
-    "en": "See all activity",
-    "t": "Alle Aktivitäten ansehen"
+    "en": "View all",
+    "t": "Alle anzeigen"
   },
   "walletMfe.address": {
     "en": "Address",
@@ -1415,10 +1351,6 @@
     "en": "Review",
     "t": "Prüfen"
   },
-  "walletMfe.reviewHint": {
-    "en": "You see the exact terms before anything moves.",
-    "t": "Sie sehen die genauen Bedingungen, bevor etwas bewegt wird."
-  },
   "walletIntent.stepupTitle": {
     "en": "One more check is needed",
     "t": "Eine weitere Prüfung ist nötig"
@@ -1490,5 +1422,113 @@
   "walletIntent.stepupFailed": {
     "en": "The confirmation could not load. Try again in a moment.",
     "t": "Die Bestätigung konnte nicht geladen werden. Versuchen Sie es gleich noch einmal."
+  },
+  "ops.kind.capture": {
+    "en": "{scope} used held funds",
+    "t": "{scope} hat gehaltene Mittel verwendet"
+  },
+  "ops.kind.charge": {
+    "en": "{scope} charge",
+    "t": "Belastung durch {scope}"
+  },
+  "ops.kind.move": {
+    "en": "Transfer {from} → {to}",
+    "t": "Übertrag {from} → {to}"
+  },
+  "ops.kind.spill": {
+    "en": "From Main — {scope} ran short",
+    "t": "Vom Hauptkonto — {scope} reichte nicht"
+  },
+  "ops.kind.spillReturn": {
+    "en": "Back to Main from {scope}",
+    "t": "Zurück zum Hauptkonto von {scope}"
+  },
+  "ops.state.pending": {
+    "en": "Pending",
+    "t": "Ausstehend"
+  },
+  "wallet.activitySubAll": {
+    "en": "Deposits, withdrawals, transfers and service charges",
+    "t": "Einzahlungen, Auszahlungen, Überträge und Servicegebühren"
+  },
+  "wallet.filter": {
+    "en": "Show",
+    "t": "Anzeigen"
+  },
+  "wallet.filterAll": {
+    "en": "All",
+    "t": "Alle"
+  },
+  "wallet.filterCharges": {
+    "en": "Service charges",
+    "t": "Servicegebühren"
+  },
+  "wallet.filterDeposits": {
+    "en": "Deposits",
+    "t": "Einzahlungen"
+  },
+  "wallet.filterEmpty": {
+    "en": "Nothing of this kind yet.",
+    "t": "Hiervon gibt es noch nichts."
+  },
+  "wallet.filterTransfers": {
+    "en": "Transfers",
+    "t": "Überträge"
+  },
+  "wallet.filterWithdrawals": {
+    "en": "Withdrawals",
+    "t": "Auszahlungen"
+  },
+  "wallet.loadMore": {
+    "en": "Load more",
+    "t": "Mehr laden"
+  },
+  "walletAction.opSpill": {
+    "en": "When this account runs short, take the rest from Main — only for actions you start yourself",
+    "t": "Reicht dieses Konto nicht, den Rest vom Hauptkonto nehmen — nur für Aktionen, die Sie selbst starten"
+  },
+  "walletMfe.amount": {
+    "en": "Amount",
+    "t": "Betrag"
+  },
+  "walletMfe.from": {
+    "en": "From",
+    "t": "Von"
+  },
+  "walletMfe.held": {
+    "en": "{amount} on hold by the service",
+    "t": "{amount} vom Dienst gehalten"
+  },
+  "walletMfe.mainName": {
+    "en": "Main",
+    "t": "Hauptkonto"
+  },
+  "walletMfe.max": {
+    "en": "Max",
+    "t": "Max."
+  },
+  "walletMfe.moved": {
+    "en": "Moved {amount} to {to}",
+    "t": "{amount} zu {to} übertragen"
+  },
+  "walletMfe.stepupWaiting": {
+    "en": "Confirm the transfer in the window that opened.",
+    "t": "Bestätigen Sie den Übertrag im geöffneten Fenster."
+  },
+  "walletMfe.swap": {
+    "en": "Swap From and To",
+    "t": "Von und Zu tauschen"
+  },
+  "walletMfe.to": {
+    "en": "To",
+    "t": "Zu"
+  },
+  "walletMfe.total": {
+    "en": "Total",
+    "t": "Gesamt"
+  },
+  "walletMfe.transfer": {
+    "en": "Transfer",
+    "t": "Übertragen"
   }
 }

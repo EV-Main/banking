@@ -1,44 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { fetchBalance, fetchHistory } from "../api/wallet-remote";
-import type { WalletBalance, WalletHistory } from "../lib/parse";
+import { fetchBalance, fetchCompartments, fetchHistory } from "../api/wallet-remote";
+import type { WalletBalance, WalletCompartment, WalletHistory } from "../lib/parse";
 
 export type WalletData =
   | { status: "loading" }
   | { status: "signed_out" }
   | { status: "error" }
-  | { status: "ready"; balance: WalletBalance | null; history: WalletHistory | null; refreshFailed: boolean };
+  | { status: "ready"; balance: WalletBalance | null; compartments: WalletCompartment[] | null; history: WalletHistory | null; refreshFailed: boolean };
 
 /**
- * Balance and history from the wallet origin. A failed refresh keeps the figures already on
- * screen and flags them, rather than blanking a balance the reader was looking at.
+ * Balance, compartments and history from the wallet origin. A failed refresh keeps the figures
+ * already on screen and flags them, rather than blanking a balance the reader was looking at.
  *
- * Re-reads when the host window regains focus: a money action runs in a popup on
- * evinvest.ltd, and closing it hands focus back here — the moment the figures may have moved.
+ * Re-reads when the host window regains focus (a money action in a popup on evinvest.ltd hands
+ * focus back here when it closes) and when `revision` moves: an action that ran in this page.
  */
-export function useWalletData(origin: string): { data: WalletData; reload: () => void } {
+export function useWalletData(origin: string, revision: number): { data: WalletData; reload: () => void } {
   const [data, setData] = useState<WalletData>({ status: "loading" });
   const generation = useRef(0);
 
   const reload = useCallback(() => {
     const mine = ++generation.current;
-    void Promise.all([fetchBalance(origin), fetchHistory(origin)]).then(([balance, history]) => {
+    void Promise.all([fetchBalance(origin), fetchCompartments(origin), fetchHistory(origin)]).then(([balance, compartments, history]) => {
       // A slower, older read must not overwrite a newer one.
       if (mine !== generation.current) return;
-      if ((!balance.ok && balance.reason === "signed_out") || (!history.ok && history.reason === "signed_out")) {
+      const reads = [balance, compartments, history];
+      if (reads.some((read) => !read.ok && read.reason === "signed_out")) {
         setData({ status: "signed_out" });
         return;
       }
       setData((previous) => {
-        if (!balance.ok && !history.ok) {
-          return previous.status === "ready" ? { ...previous, refreshFailed: true } : { status: "error" };
-        }
         const kept = previous.status === "ready" ? previous : null;
+        if (reads.every((read) => !read.ok)) return kept ? { ...kept, refreshFailed: true } : { status: "error" };
         return {
           status: "ready",
           balance: balance.ok ? balance.value : (kept?.balance ?? null),
+          compartments: compartments.ok ? compartments.value : (kept?.compartments ?? null),
           history: history.ok ? history.value : (kept?.history ?? null),
-          refreshFailed: !balance.ok || !history.ok,
+          refreshFailed: reads.some((read) => !read.ok),
         };
       });
     });
@@ -54,7 +54,7 @@ export function useWalletData(origin: string): { data: WalletData; reload: () =>
       // object is captured above, so the cleanup bumps the live counter, not a copy.
       counter.current++;
     };
-  }, [reload]);
+  }, [reload, revision]);
 
   return { data, reload };
 }

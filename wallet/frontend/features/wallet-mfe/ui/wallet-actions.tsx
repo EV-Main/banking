@@ -1,10 +1,14 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 
+import { ArrowDown, ArrowLeftRight, ArrowUp } from "lucide-react";
+
 import { Button } from "@evinvest/uikit";
 
 import { zonePagePath } from "@/shared/config/base-path";
 
 import type { WalletAction } from "../lib/wallet-action";
+
+const BUTTON = "flex-1 @md:flex-none";
 
 /**
  * The money actions. Each is a button, not a link: what happens is the host's to decide
@@ -16,16 +20,19 @@ export function WalletActions({ origin, scope, onAction }: { origin: string; sco
   const t = useT();
   const locale = useLocale();
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex gap-2">
       {scope === null && (
-        <Button size="sm" href={new URL(zonePagePath(locale, "/wallet/deposit"), origin).href}>
+        <Button size="sm" className={BUTTON} href={new URL(zonePagePath(locale, "/wallet/deposit"), origin).href}>
+          <ArrowDown aria-hidden />
           {t("ui.deposit", "Deposit")}
         </Button>
       )}
-      <Button type="button" size="sm" variant={scope === null ? "outline" : "primary"} onClick={() => onAction("move")}>
-        {t("walletMfe.move", "Move funds")}
+      <Button type="button" size="sm" className={BUTTON} variant={scope === null ? "outline" : "primary"} onClick={() => onAction("move")}>
+        <ArrowLeftRight aria-hidden />
+        {t("walletMfe.transfer", "Transfer")}
       </Button>
-      <Button type="button" size="sm" variant="outline" onClick={() => onAction("withdraw")}>
+      <Button type="button" size="sm" className={BUTTON} variant="outline" onClick={() => onAction("withdraw")}>
+        <ArrowUp aria-hidden />
         {t("ui.withdraw", "Withdraw")}
       </Button>
     </div>

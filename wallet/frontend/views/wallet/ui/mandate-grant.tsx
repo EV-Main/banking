@@ -9,7 +9,7 @@ import { Button, Skeleton, Spinner } from "@evinvest/uikit";
 import { fetchMandateRequest, fetchMandates } from "@/entities/mandate/api/mandate-client";
 import { grantStillHolds, isRequestAlive, isShowable, isUnavailable, replacedBy } from "@/entities/mandate/lib/request";
 import { ActionCancel } from "@/features/wallet-action";
-import { ConfirmStep, firstPartyIntentClient, IntentErrorAlert, StepupSurface, useIntentFlow } from "@/features/wallet-intent";
+import { ConfirmStep, directForm, firstPartyIntentClient, IntentErrorAlert, StepupSurface, useIntentFlow } from "@/features/wallet-intent";
 import type { Mandate, MandateRequest } from "@/shared/contracts";
 import { errorMessage } from "@/shared/lib/api-client";
 import { cn } from "@/shared/lib/cn";
@@ -34,7 +34,7 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
     if (grantStillHolds(result)) onGranted(result);
     else setEnded(true);
   });
-  const { flow } = controls;
+  const form = directForm(controls);
 
   useEffect(() => {
     let live = true;
@@ -63,7 +63,7 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
     if (request === null) return;
     if (!isRequestAlive(request, Math.floor(Date.now() / 1000))) return setUnavailable(true);
     setEnded(false);
-    controls.submit({ kind: "mandate", params: { request_id: request.request_id } });
+    controls.submit({ kind: "mandate", params: { request_id: request.request_id } }, true);
   };
 
   if (unavailable) {
@@ -92,7 +92,7 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
         <span className="text-xs font-medium text-ink-soft">{t("walletAction.mandateService", "Service in {scope}", { scope: request.scope })}</span>
         <h1 className="text-lg font-semibold text-ink">{t("walletAction.grantTitle", "Allow {service} to use your funds?", { service })}</h1>
       </div>
-      {flow.phase === "editing" || flow.phase === "creating" ? <MandateTerms terms={{ ...request, ends_at: request.mandate_expires_at }} /> : null}
+      {form ? <MandateTerms terms={{ ...request, ends_at: request.mandate_expires_at }} /> : null}
       {replaced !== null ? (
         <div className="flex flex-col gap-3 border-t border-border pt-4">
           <p className="text-sm text-ink-soft">{t("walletAction.grantReplaces", "{service} already has permission here. Allowing this replaces it.", { service })}</p>
@@ -101,14 +101,14 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
         </div>
       ) : null}
       {ended ? <p role="alert" className="text-sm text-accent-error">{t("walletAction.grantEnded", "This permission has already ended. Ask the service to request it again.")}</p> : null}
-      {flow.phase === "editing" || flow.phase === "creating" ? (
+      {form ? (
         <>
-          <IntentErrorAlert error={flow.phase === "editing" ? flow.error : null} />
+          <IntentErrorAlert error={form.error} />
           <div className="flex gap-2">
-            <Button type="button" onClick={grant} disabled={flow.phase === "creating"} className="flex-1">
-              {flow.phase === "creating" ? <Spinner aria-hidden /> : t("walletAction.grantNow", "Allow")}
+            <Button type="button" onClick={grant} disabled={form.busy} className="flex-1">
+              {form.busy ? <Spinner aria-hidden /> : t("walletAction.grantNow", "Allow")}
             </Button>
-            <ActionCancel disabled={flow.phase === "creating"} />
+            <ActionCancel disabled={form.busy} />
           </div>
         </>
       ) : (

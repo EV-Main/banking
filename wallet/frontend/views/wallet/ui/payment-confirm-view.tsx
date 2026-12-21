@@ -87,7 +87,7 @@ function PaymentAnswer({ id, hosted, onAnswered }: { id: string; hosted: boolean
 
   const approve = () => {
     setError(null);
-    controls.submit({ kind: "approve_payment", params: { payment_id: id } });
+    controls.submit({ kind: "approve_payment", params: { payment_id: id } }, false);
   };
 
   const reject = async () => {

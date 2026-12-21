@@ -5,7 +5,7 @@
 // invalidates can't be forgotten at a call site. Views import from here, not from
 // `../api/wallet-client`.
 
-import { cancelWithdrawal as cancelWithdrawalRequest, fetchDepositAddress, fetchDeposits, fetchWallet, fetchWithdrawals } from "@/entities/wallet/api/wallet-client";
+import { cancelWithdrawal as cancelWithdrawalRequest, fetchDepositAddress, fetchDeposits, fetchOperations, fetchWallet, fetchWithdrawals } from "@/entities/wallet/api/wallet-client";
 import type { Withdrawal } from "@/shared/contracts";
 import { TAG } from "@/shared/lib/cache-tags";
 import { defineResource, revalidateTag } from "@/shared/lib/resource";
@@ -26,6 +26,13 @@ export const depositsResource = defineResource({
   name: "wallet.deposits",
   fetch: fetchDeposits,
   tags: [TAG.deposits],
+});
+
+export const operationsResource = defineResource({
+  name: "wallet.operations",
+  fetch: fetchOperations,
+  key: (limit) => String(limit),
+  tags: [TAG.operations],
 });
 
 // A custody address is assigned per account per rail and does not rotate, so the only

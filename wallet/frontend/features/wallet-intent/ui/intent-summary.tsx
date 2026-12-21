@@ -52,6 +52,7 @@ function MandateCapsView({ caps }: { caps: MandateCaps }) {
     reserve: t("walletAction.opReserve", "Hold funds for orders and subscriptions"),
     charge: t("walletAction.opCharge", "Charge directly"),
     book_fill: t("walletAction.opBookFill", "Settle trades with other users"),
+    spill: t("walletAction.opSpill", "When this account runs short, take the rest from Main — only for actions you start yourself"),
   };
   const labels: Record<CapTerm, string> = {
     perOp: t("walletAction.capPerOp", "Per operation"),

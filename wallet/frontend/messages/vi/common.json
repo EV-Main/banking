@@ -675,10 +675,6 @@
     "en": "Withdraw USDT",
     "t": "Rút USDT"
   },
-  "wallet.activitySub": {
-    "en": "Deposits and withdrawals — queued, processing, completed",
-    "t": "Nạp và rút tiền — đang chờ, đang xử lý, hoàn tất"
-  },
   "wallet.amountCaps": {
     "en": "AMOUNT",
     "t": "SỐ TIỀN"
@@ -738,10 +734,6 @@
   "wallet.destinationAddressCaps": {
     "en": "DESTINATION ADDRESS",
     "t": "ĐỊA CHỈ NHẬN"
-  },
-  "wallet.destinationCaps": {
-    "en": "DESTINATION",
-    "t": "NGƯỜI NHẬN"
   },
   "wallet.evmSiblingHazard": {
     "en": "This {network} address is not your {siblings} address — even though both start with 0x. USDT sent on {siblingsOr} will not be credited.",
@@ -803,10 +795,6 @@
     "en": "Only send USDT on the {network} network to this address. Funds sent on any other network will be lost permanently.",
     "t": "Chỉ gửi USDT trên mạng {network} tới địa chỉ này. Tiền gửi trên bất kỳ mạng nào khác sẽ mất vĩnh viễn."
   },
-  "wallet.railUsdt": {
-    "en": "{network} · USDT",
-    "t": "{network} · USDT"
-  },
   "wallet.reviewWithdrawal": {
     "en": "Review withdrawal",
     "t": "Xem lại lệnh rút"
@@ -814,14 +802,6 @@
   "wallet.selectNetwork": {
     "en": "SELECT NETWORK",
     "t": "CHỌN MẠNG"
-  },
-  "wallet.statusCaps": {
-    "en": "STATUS",
-    "t": "TRẠNG THÁI"
-  },
-  "wallet.txRef": {
-    "en": "tx {ref}",
-    "t": "tx {ref}"
   },
   "wallet.withdrawSub": {
     "en": "Send funds to an external address — one balance, any network",
@@ -1155,10 +1135,6 @@
     "en": "Available: {amount}",
     "t": "Khả dụng: {amount}"
   },
-  "walletAction.moveDirection": {
-    "en": "Direction",
-    "t": "Hướng chuyển"
-  },
   "walletAction.moveExceeds": {
     "en": "That is more than is available.",
     "t": "Số này vượt quá số dư khả dụng."
@@ -1167,29 +1143,9 @@
     "en": "The move did not go through. Nothing was moved — you can try again.",
     "t": "Việc chuyển không thành công. Chưa có khoản nào được chuyển — bạn có thể thử lại."
   },
-  "walletAction.moveIn": {
-    "en": "Main → {scope}",
-    "t": "Chính → {scope}"
-  },
   "walletAction.moveNoScopes": {
     "en": "There is no balance to move to or from yet.",
     "t": "Chưa có số dư nào để chuyển đến hoặc đi."
-  },
-  "walletAction.moveNow": {
-    "en": "Move",
-    "t": "Chuyển"
-  },
-  "walletAction.moveOut": {
-    "en": "{scope} → Main",
-    "t": "{scope} → Chính"
-  },
-  "walletAction.moveScope": {
-    "en": "Balance",
-    "t": "Số dư"
-  },
-  "walletAction.moveTitle": {
-    "en": "Move funds",
-    "t": "Chuyển tiền"
   },
   "walletAction.opBookFill": {
     "en": "Settle trades with other users",
@@ -1235,18 +1191,6 @@
     "en": "Until you end it",
     "t": "Cho đến khi bạn thu hồi"
   },
-  "walletMfe.available": {
-    "en": "Available",
-    "t": "Khả dụng"
-  },
-  "walletMfe.compartments": {
-    "en": "In compartments",
-    "t": "Trong các ngăn"
-  },
-  "walletMfe.compartmentsDesc": {
-    "en": "Across all services; moves to and from main are instant",
-    "t": "Trên tất cả dịch vụ; chuyển qua lại với tài khoản chính là tức thì"
-  },
   "walletMfe.history": {
     "en": "Recent activity",
     "t": "Hoạt động gần đây"
@@ -1256,20 +1200,12 @@
     "t": "Chưa có hoạt động nào"
   },
   "walletMfe.historyEmptyDesc": {
-    "en": "Deposits and withdrawals will show up here.",
-    "t": "Các khoản nạp và rút sẽ hiển thị tại đây."
-  },
-  "walletMfe.main": {
-    "en": "Main account",
-    "t": "Tài khoản chính"
+    "en": "Deposits, withdrawals and transfers will show up here.",
+    "t": "Các khoản nạp, rút và chuyển sẽ hiển thị tại đây."
   },
   "walletMfe.mainDesc": {
     "en": "Deposits and withdrawals go through here",
     "t": "Nạp và rút tiền đều đi qua tài khoản này"
-  },
-  "walletMfe.move": {
-    "en": "Move funds",
-    "t": "Chuyển tiền"
   },
   "walletMfe.payInvoice": {
     "en": "Pay invoice",
@@ -1320,8 +1256,8 @@
     "t": "Không thể tải hoạt động của bạn."
   },
   "walletMfe.allActivity": {
-    "en": "See all activity",
-    "t": "Xem tất cả hoạt động"
+    "en": "View all",
+    "t": "Xem tất cả"
   },
   "walletMfe.address": {
     "en": "Address",
@@ -1415,10 +1351,6 @@
     "en": "Review",
     "t": "Xem lại"
   },
-  "walletMfe.reviewHint": {
-    "en": "You see the exact terms before anything moves.",
-    "t": "Bạn sẽ thấy điều khoản chính xác trước khi có bất kỳ khoản chuyển nào."
-  },
   "walletIntent.stepupTitle": {
     "en": "One more check is needed",
     "t": "Cần thêm một bước kiểm tra"
@@ -1490,5 +1422,113 @@
   "walletIntent.stepupFailed": {
     "en": "The confirmation could not load. Try again in a moment.",
     "t": "Không tải được bước xác nhận. Hãy thử lại sau giây lát."
+  },
+  "ops.kind.capture": {
+    "en": "{scope} used held funds",
+    "t": "{scope} đã dùng khoản tiền tạm giữ"
+  },
+  "ops.kind.charge": {
+    "en": "{scope} charge",
+    "t": "Khoản thu của {scope}"
+  },
+  "ops.kind.move": {
+    "en": "Transfer {from} → {to}",
+    "t": "Chuyển {from} → {to}"
+  },
+  "ops.kind.spill": {
+    "en": "From Main — {scope} ran short",
+    "t": "Từ Chính — {scope} không đủ tiền"
+  },
+  "ops.kind.spillReturn": {
+    "en": "Back to Main from {scope}",
+    "t": "Hoàn về Chính từ {scope}"
+  },
+  "ops.state.pending": {
+    "en": "Pending",
+    "t": "Đang chờ"
+  },
+  "wallet.activitySubAll": {
+    "en": "Deposits, withdrawals, transfers and service charges",
+    "t": "Nạp tiền, rút tiền, chuyển khoản và phí dịch vụ"
+  },
+  "wallet.filter": {
+    "en": "Show",
+    "t": "Hiển thị"
+  },
+  "wallet.filterAll": {
+    "en": "All",
+    "t": "Tất cả"
+  },
+  "wallet.filterCharges": {
+    "en": "Service charges",
+    "t": "Phí dịch vụ"
+  },
+  "wallet.filterDeposits": {
+    "en": "Deposits",
+    "t": "Nạp tiền"
+  },
+  "wallet.filterEmpty": {
+    "en": "Nothing of this kind yet.",
+    "t": "Chưa có mục nào thuộc loại này."
+  },
+  "wallet.filterTransfers": {
+    "en": "Transfers",
+    "t": "Chuyển khoản"
+  },
+  "wallet.filterWithdrawals": {
+    "en": "Withdrawals",
+    "t": "Rút tiền"
+  },
+  "wallet.loadMore": {
+    "en": "Load more",
+    "t": "Tải thêm"
+  },
+  "walletAction.opSpill": {
+    "en": "When this account runs short, take the rest from Main — only for actions you start yourself",
+    "t": "Khi tài khoản này không đủ, lấy phần còn lại từ Chính — chỉ cho thao tác do chính bạn thực hiện"
+  },
+  "walletMfe.amount": {
+    "en": "Amount",
+    "t": "Số tiền"
+  },
+  "walletMfe.from": {
+    "en": "From",
+    "t": "Từ"
+  },
+  "walletMfe.held": {
+    "en": "{amount} on hold by the service",
+    "t": "{amount} đang bị dịch vụ tạm giữ"
+  },
+  "walletMfe.mainName": {
+    "en": "Main",
+    "t": "Chính"
+  },
+  "walletMfe.max": {
+    "en": "Max",
+    "t": "Tối đa"
+  },
+  "walletMfe.moved": {
+    "en": "Moved {amount} to {to}",
+    "t": "Đã chuyển {amount} sang {to}"
+  },
+  "walletMfe.stepupWaiting": {
+    "en": "Confirm the transfer in the window that opened.",
+    "t": "Hãy xác nhận chuyển khoản trong cửa sổ vừa mở."
+  },
+  "walletMfe.swap": {
+    "en": "Swap From and To",
+    "t": "Đổi Từ và Đến"
+  },
+  "walletMfe.to": {
+    "en": "To",
+    "t": "Đến"
+  },
+  "walletMfe.total": {
+    "en": "Total",
+    "t": "Tổng"
+  },
+  "walletMfe.transfer": {
+    "en": "Transfer",
+    "t": "Chuyển"
   }
 }

@@ -2,7 +2,7 @@
 // the generated type: the BFF lowercases the operation names and renders every i64 as a
 // string of unix seconds, with "0" meaning none.
 
-export type MandateOperation = "reserve" | "charge" | "book_fill";
+export type MandateOperation = "reserve" | "charge" | "book_fill" | "spill";
 
 export interface Mandate {
   mandate_id: string;
