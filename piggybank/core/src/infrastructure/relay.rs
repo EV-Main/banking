@@ -111,6 +111,10 @@ const SCOPE_TRANSFER: &[u8] = b"scope:transfer";
 const HOLD_PENDING: &str = "scope:hold:pending:";
 const HOLD_VOID: &str = "scope:hold:void:";
 const HOLD_CAPTURE: &str = "scope:hold:capture:";
+/// A placement's spill from `main` and a release's return of it, followed by the version of the
+/// event that applies it. FROZEN.
+const HOLD_SPILL: &str = "scope:hold:spill:";
+const HOLD_RETURN: &str = "scope:hold:return:";
 
 /// Salt of a payout's legs, followed by the line's place in the chain: derived from the PAYOUT
 /// id, so an operator reconciling a `scope_payout_lines` row recomputes its transfer id from
@@ -125,6 +129,8 @@ const INVOICE_PAY: &str = "scope:invoice:pay:";
 /// Salt of a charge's one posted leg, derived from the CHARGE id so an operator reconciling a
 /// `scope_charges` row recomputes its transfer id from the row alone. FROZEN.
 const SCOPE_CHARGE: &[u8] = b"scope:charge";
+/// Salt of a charge's spill from `main`, over the CHARGE id. FROZEN.
+const SCOPE_CHARGE_SPILL: &[u8] = b"scope:charge:spill";
 
 /// An event whose ledger move is recorded on a control-plane row of its own — `pending` until
 /// the relay posts it, then `posted`, or `failed` for good when the ledger refuses it. A
@@ -864,13 +870,17 @@ pub(crate) fn planned_debit(row: &OutboxRow, key: &LedgerAccountKey) -> Result<u
 /// What a chain takes out of `key` beyond what it gives back. A capture voids the standing
 /// reservation and takes the captured part and the rest out of exactly that, so it takes
 /// nothing the ledger does not already show as locked; counting its post and new reservation
-/// without the void would hold the user's money twice until the relay applied it.
+/// without the void would hold the user's money twice until the relay applied it. A spill
+/// credits the compartment in the chain that then reserves out of it.
 fn chain_debit(legs: &[LinkedLeg], key: &LedgerAccountKey) -> Result<u128, String> {
 	let (mut taken, mut released) = (0u128, 0u128);
 	for leg in legs {
 		match leg {
 			LinkedLeg::Post(transfer) | LinkedLeg::Reserve(transfer) if &transfer.debit == key => {
 				taken = taken.checked_add(transfer.amount).ok_or("planned debits overflow")?;
+			}
+			LinkedLeg::Post(transfer) if &transfer.credit == key => {
+				released = released.checked_add(transfer.amount).ok_or("planned releases overflow")?;
 			}
 			LinkedLeg::Complete(completion) if completion.kind == CompletionKind::Void && &completion.debit == key => {
 				released = released.checked_add(completion.amount).ok_or("planned releases overflow")?;
@@ -1065,12 +1075,34 @@ fn plan_hold(event: HoldEvent, hold_id: Uuid, reference: u128) -> PlannedOp {
 		})
 	};
 	match event {
-		HoldEvent::Placed { scope, user, amount, version, .. } => {
+		HoldEvent::Placed {
+			scope,
+			user,
+			amount,
+			version,
+			spilled,
+			..
+		} => {
 			let leg = reservation(&scope, user, version, amount);
+			if spilled.is_zero() {
+				return PlannedOp {
+					role: "hold_reserve",
+					transfer_id: leg.id,
+					action: LedgerAction::Reserve(leg),
+				};
+			}
+			let spill = LedgerTransfer {
+				id: hold_tid(hold_id, HOLD_SPILL, version),
+				debit: LedgerAccountKey::UserClaim(user),
+				credit: LedgerAccountKey::ScopeClaim(user, scope.clone()),
+				amount: spilled.base_units(),
+				code: TransferCode::ScopeSpill,
+				reference,
+			};
 			PlannedOp {
 				role: "hold_reserve",
-				transfer_id: leg.id,
-				action: LedgerAction::Reserve(leg),
+				transfer_id: spill.id,
+				action: LedgerAction::Linked(vec![LinkedLeg::Post(spill), LinkedLeg::Reserve(leg)]),
 			}
 		}
 		HoldEvent::Captured {
@@ -1115,13 +1147,26 @@ fn plan_hold(event: HoldEvent, hold_id: Uuid, reference: u128) -> PlannedOp {
 			version,
 			released,
 			held,
+			returned,
 			..
 		} => {
 			let leg = void(&scope, user, version, released, held);
+			let transfer_id = leg.id();
+			let mut legs = vec![leg];
+			if !returned.is_zero() {
+				legs.push(LinkedLeg::Post(LedgerTransfer {
+					id: hold_tid(hold_id, HOLD_RETURN, version),
+					debit: LedgerAccountKey::ScopeClaim(user, scope.clone()),
+					credit: LedgerAccountKey::UserClaim(user),
+					amount: returned.base_units(),
+					code: TransferCode::ScopeSpill,
+					reference,
+				}));
+			}
 			PlannedOp {
 				role: "hold_release",
-				transfer_id: leg.id(),
-				action: LedgerAction::Linked(vec![leg]),
+				transfer_id,
+				action: LedgerAction::Linked(legs),
 			}
 		}
 	}
@@ -1132,19 +1177,42 @@ fn plan_hold(event: HoldEvent, hold_id: Uuid, reference: u128) -> PlannedOp {
 /// landed first — is refused by the claim's non-negative flag, and the charge is stamped `failed`
 /// with nothing moved (see `dispatch`).
 fn plan_charge(event: ChargeEvent, charge_id: Uuid, reference: u128) -> PlannedOp {
-	let ChargeEvent::Charged { scope, user, to_label, amount, .. } = event;
+	let ChargeEvent::Charged {
+		scope,
+		user,
+		to_label,
+		amount,
+		spilled,
+		..
+	} = event;
 	let id = tid(charge_id, SCOPE_CHARGE);
+	let charge = LedgerTransfer {
+		id,
+		debit: LedgerAccountKey::ScopeClaim(user, scope.clone()),
+		credit: LedgerAccountKey::ScopeAccount(scope.clone(), to_label),
+		amount: amount.base_units(),
+		code: TransferCode::ScopeCharge,
+		reference,
+	};
+	if spilled.is_zero() {
+		return PlannedOp {
+			role: "scope_charge",
+			transfer_id: id,
+			action: LedgerAction::Post(charge),
+		};
+	}
+	let spill = LedgerTransfer {
+		id: tid(charge_id, SCOPE_CHARGE_SPILL),
+		debit: LedgerAccountKey::UserClaim(user),
+		credit: LedgerAccountKey::ScopeClaim(user, scope),
+		amount: spilled.base_units(),
+		code: TransferCode::ScopeSpill,
+		reference,
+	};
 	PlannedOp {
 		role: "scope_charge",
-		transfer_id: id,
-		action: LedgerAction::Post(LedgerTransfer {
-			id,
-			debit: LedgerAccountKey::ScopeClaim(user, scope.clone()),
-			credit: LedgerAccountKey::ScopeAccount(scope, to_label),
-			amount: amount.base_units(),
-			code: TransferCode::ScopeCharge,
-			reference,
-		}),
+		transfer_id: spill.id,
+		action: LedgerAction::PostLinked(vec![spill, charge]),
 	}
 }
 
@@ -1695,6 +1763,7 @@ mod tests {
 			user,
 			to_label: to.clone(),
 			amount: Usdt::parse_decimal("25").unwrap(),
+			spilled: Usdt::ZERO,
 		};
 		let row = OutboxRow {
 			seq: 1,

@@ -5,6 +5,7 @@
 //! DB-less `cargo test` still passes. Each test uses a fresh random `auth_subject`,
 //! so runs neither collide nor require a clean database.
 
+use common::pool;
 use domain::{
 	auth::AuthSubject,
 	users::{ConciergeUserId, Email, UserId, UserStatus},
@@ -13,7 +14,6 @@ use piggybank_core::{infrastructure::users::PgUsers, ports::UserRepository};
 use uuid::Uuid;
 
 use crate::common;
-use common::pool;
 
 async fn repo() -> Option<PgUsers> {
 	Some(PgUsers::new(pool().await?))

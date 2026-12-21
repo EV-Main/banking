@@ -54,6 +54,7 @@ fn grant(client: &ClientId, scope: &ScopeId, prefix: &str, compartments: bool) -
 		scope: scope.clone(),
 		label_prefix: prefix.to_owned(),
 		compartments,
+		unit: false,
 	}
 }
 
@@ -109,6 +110,7 @@ fn charge_request(scope: &ScopeId, auth_subject: &str, to: &str, amount: &str) -
 		memo: "Monthly plan".to_owned(),
 		subject_ref: subject_ref(),
 		idempotency_key: key(),
+		started_by_person: false,
 	}
 }
 
@@ -201,27 +203,27 @@ async fn a_charge_is_one_posted_transfer_announced_only_once_posted() {
 }
 
 #[tokio::test]
-async fn every_cap_and_every_missing_consent_is_mandate_required() {
+async fn a_broken_cap_is_mandate_cap_and_missing_consent_mandate_required() {
 	let Some(h) = harness().await else { return };
 	let (client, scope, grants, user, subject) = charging(&h, "100", "30", "50").await;
 	let p = ports(&h, &grants);
 
 	assert_eq!(
 		refusal(charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "30.000000000000000001")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"past cap_per_op"
 	);
 	charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "30")).await.unwrap();
 	assert_eq!(
 		refusal(charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "20.000000000000000001")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"past cap_24h with the first charge counted"
 	);
 	charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "20")).await.unwrap();
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	assert_eq!(
 		refusal(charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "0.000001")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"the day is spent, posted or not"
 	);
 	// A day later the window has room again.
@@ -338,7 +340,7 @@ async fn freezes_grants_and_account_ownership_refuse_a_charge() {
 	);
 	assert_eq!(
 		refusal(charges_app::charge(&p, &client, charge_request(&scope, &subject, "alloc:x", "100.000000000000000001")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"past the mandate before the balance"
 	);
 
@@ -454,7 +456,7 @@ async fn two_charges_racing_for_one_cap_or_one_balance_let_one_through() {
 	let results = [a, b];
 	assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
 	let loser = results.into_iter().find(|r| r.is_err()).unwrap();
-	assert_eq!(refusal(loser), LedgerRefusal::MandateRequired);
+	assert_eq!(refusal(loser), LedgerRefusal::MandateCap);
 
 	// The balance: 10 in the compartment, two charges of 6 under generous caps.
 	let (client, scope, grants, user, subject) = charging(&h, "10", "50", "500").await;
@@ -540,6 +542,7 @@ async fn dust_is_refused_and_a_pending_charge_shrinks_what_others_may_spend() {
 		ttl_seconds: 0,
 		subject_ref: subject_ref(),
 		idempotency_key: key(),
+		started_by_person: false,
 	};
 	assert_eq!(refusal(ledger_app::reserve(&p, &client, reserve).await), LedgerRefusal::InsufficientFunds);
 	common::drain_to_quiescence(&h.relay, &h.pool).await;

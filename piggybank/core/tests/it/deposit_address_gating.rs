@@ -16,6 +16,7 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 };
 
+use common::pool;
 use domain::{money::Network, users::UserId};
 use evbanking_contracts::signer::v1::{
 	GetKeyHealthRequest, GetKeyHealthResponse, MigrateAddressToCustodianRequest, MigrateAddressToCustodianResponse, ProvisionAddressRequest, ProvisionAddressResponse, RotateAddressRequest,
@@ -29,7 +30,6 @@ use sqlx::PgPool;
 use tonic::transport::{Endpoint, Server};
 
 use crate::common;
-use common::pool;
 
 /// A deterministic, structurally-valid address per network — a derived-grade stand-in.
 const BEP20: &str = "0x52908400098527886E0F7030069857D2E4169EE7";

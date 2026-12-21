@@ -11,7 +11,6 @@
 
 use async_trait::async_trait;
 use domain::{
-	balance::LedgerAccountKey,
 	error::DomainError,
 	money::Usdt,
 	scope_charges::{ChargeId, ChargeTerms, ScopeCharge, canonical_request},
@@ -21,7 +20,7 @@ use domain::{
 use uuid::Uuid;
 
 use crate::{
-	application::scope_ledger::{ScopeLedgerPorts, check_key, check_subject, granted_scope, same_terms},
+	application::scope_ledger::{ScopeLedgerPorts, check_key, check_subject, granted_scope, same_terms, shortfall_from_main},
 	ports::{
 		ledger::LockedReads,
 		scope_charges::{ChargeAdmission, ChargeFacts, RPC_CHARGE, RecordedCharge},
@@ -44,6 +43,9 @@ pub struct ChargeRequest {
 	pub memo: String,
 	pub subject_ref: SubjectRef,
 	pub idempotency_key: String,
+	/// The client's word that the person started this draw: under a mandate listing SPILL, the
+	/// compartment's shortfall is taken from `main`.
+	pub started_by_person: bool,
 }
 
 /// Charge `amount` of a user's compartment in the scope into `to`, under the user's mandate
@@ -66,7 +68,7 @@ pub async fn charge(ports: &ScopeLedgerPorts<'_>, client: &ClientId, request: Ch
 	if request.to.is_reserved() {
 		return Err(TransferError::Refused(LedgerRefusal::NotAccountOwner));
 	}
-	let terms = canonical_request(&request.auth_subject, &request.to, request.amount, &request.subject_ref, &request.memo);
+	let terms = canonical_request(&request.auth_subject, &request.to, request.amount, &request.subject_ref, &request.memo, request.started_by_person);
 	let key = RequestKey {
 		client,
 		scope: &request.scope,
@@ -99,6 +101,10 @@ struct ChargeAdmitter<'a> {
 
 #[async_trait]
 impl ChargeAdmission for ChargeAdmitter<'_> {
+	fn spills(&self) -> bool {
+		self.request.started_by_person
+	}
+
 	async fn admit(&self, facts: &ChargeFacts, reads: &mut dyn LockedReads) -> Result<ScopeCharge, TransferError> {
 		let request = self.request;
 		let scope = facts.scope.as_ref().ok_or_else(|| DomainError::NotFound {
@@ -135,11 +141,7 @@ impl ChargeAdmission for ChargeAdmitter<'_> {
 		if user.blocked {
 			return Err(TransferError::Refused(LedgerRefusal::UserFrozen));
 		}
-		let compartment = LedgerAccountKey::ScopeClaim(user.id, request.scope.clone());
-		let spendable = self.ports.ledger.spendable_locked(&compartment, reads).await.map_err(DomainError::from)?;
-		if Usdt::from_base_units(spendable) < request.amount {
-			return Err(TransferError::Refused(LedgerRefusal::InsufficientFunds));
-		}
+		let spilled = shortfall_from_main(self.ports.ledger, scope, user, &draw.mandate, request.started_by_person, request.amount, reads).await?;
 		Ok(ScopeCharge::request(
 			ChargeId::new(),
 			ChargeTerms {
@@ -151,6 +153,8 @@ impl ChargeAdmission for ChargeAdmitter<'_> {
 				memo: request.memo.clone(),
 				subject_ref: request.subject_ref.clone(),
 				mandate_id: draw.mandate.id,
+				spilled,
+				started_by_person: request.started_by_person,
 			},
 		)?)
 	}

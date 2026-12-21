@@ -16,6 +16,7 @@ use std::sync::{
 	atomic::{AtomicUsize, Ordering},
 };
 
+use common::pool;
 use domain::{
 	auth::AuthSubject,
 	error::DomainError,
@@ -50,7 +51,6 @@ use tonic::transport::{Endpoint, Server};
 use uuid::Uuid;
 
 use crate::common;
-use common::pool;
 
 /// A deterministic, structurally-valid derived-grade address per network.
 const BEP20: &str = "0x52908400098527886E0F7030069857D2E4169EE7";

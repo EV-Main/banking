@@ -10,6 +10,7 @@
 //! type we don't control, so the large-err lint does not apply in this module.
 #![allow(clippy::result_large_err)]
 
+use domain::scopes::{Compartment, MoveState};
 use evbanking_contracts::banking::v1::{self as pb, operations_service_server::OperationsService};
 use tonic::{Request, Response, Status};
 
@@ -19,9 +20,6 @@ use crate::{
 	ports::operations::Operation,
 	services::support::{caller_id, map_err},
 };
-
-/// The compartment every row of the feed belongs to today.
-const MAIN_SCOPE: &str = "main";
 
 #[derive(Clone)]
 pub struct OperationsSvc {
@@ -54,10 +52,15 @@ fn operation_to_proto(operation: &Operation) -> pb::Operation {
 	let base = pb::Operation {
 		kind: operation.kind().to_owned(),
 		created_at: operation.created_at(),
-		// Every kind in the feed moves the caller's main balance; compartment events join the
-		// feed with their own scope when they are projected into it.
-		scope: MAIN_SCOPE.to_owned(),
+		scope: Compartment::Main.as_str().to_owned(),
 		..Default::default()
+	};
+	let between = |from: &Compartment, to: &Compartment| pb::Operation {
+		// The row belongs to the compartment that is not `main`.
+		scope: if matches!(from, Compartment::Main) { to.as_str() } else { from.as_str() }.to_owned(),
+		from_scope: from.as_str().to_owned(),
+		to_scope: to.as_str().to_owned(),
+		..base.clone()
 	};
 	match operation {
 		Operation::Deposit { tx_ref, network, amount, .. } => pb::Operation {
@@ -88,6 +91,33 @@ fn operation_to_proto(operation: &Operation) -> pb::Operation {
 			network: network.as_str().to_owned(),
 			address: address.clone(),
 			tx_ref: tx_ref.as_ref().map(|tx_ref| tx_ref.as_str().to_owned()).unwrap_or_default(),
+			..base
+		},
+		Operation::Move { id, from, to, amount, state, .. } => pb::Operation {
+			id: id.to_string(),
+			state: state.as_str().to_owned(),
+			amount: amount.to_decimal_string(),
+			..between(from, to)
+		},
+		Operation::Spill { id, from, to, amount, state, .. } => pb::Operation {
+			id: id.clone(),
+			state: state.as_str().to_owned(),
+			amount: amount.to_decimal_string(),
+			..between(from, to)
+		},
+		Operation::Charge { id, scope, amount, memo, state, .. } => pb::Operation {
+			id: id.to_string(),
+			state: state.as_str().to_owned(),
+			amount: amount.to_decimal_string(),
+			scope: scope.as_str().to_owned(),
+			memo: memo.clone(),
+			..base
+		},
+		Operation::Capture { id, scope, amount, .. } => pb::Operation {
+			id: id.clone(),
+			state: MoveState::Posted.as_str().to_owned(),
+			amount: amount.to_decimal_string(),
+			scope: scope.as_str().to_owned(),
 			..base
 		},
 	}

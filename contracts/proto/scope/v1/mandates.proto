@@ -15,8 +15,8 @@ package scope.v1;
 // The caller is the client its certificate names, and must hold a grant that lets it draw
 // on users' compartments in the scope (else INVALID_ARGUMENT, as a user granting to it
 // would get). The same limits as a grant hold: caps positive, `cap_24h` and
-// `cap_outstanding` at least `cap_per_op`, operations non-empty and unique, a
-// `cap_book_fill_24h` exactly with BOOK_FILL, `mandate_expires_at` in the future and
+// `cap_outstanding` at least `cap_per_op`, operations non-empty and unique, SPILL only beside
+// RESERVE or CHARGE, a `cap_book_fill_24h` exactly with BOOK_FILL, `mandate_expires_at` in the future and
 // within 5 years.
 service MandateRequestService {
   // Ask for a mandate. `idempotency_key` is per client: a repeat with the same terms returns
@@ -25,12 +25,15 @@ service MandateRequestService {
   rpc CreateMandateRequest(CreateMandateRequestRequest) returns (MandateRequest);
 }
 
-// What the mandate lets the client do; the same three as `banking.v1.MandateOperation`.
+// What the mandate lets the client do; the same four as `banking.v1.MandateOperation`.
 enum MandateOperation {
   MANDATE_OPERATION_UNSPECIFIED = 0;
   MANDATE_OPERATION_RESERVE = 1;
   MANDATE_OPERATION_CHARGE = 2;
   MANDATE_OPERATION_BOOK_FILL = 3;
+  // With RESERVE or CHARGE: a draw marked `started_by_person` takes the compartment's shortfall
+  // from the user's `main` (`ledger.proto`, SPILL).
+  MANDATE_OPERATION_SPILL = 4;
 }
 
 message CreateMandateRequestRequest {

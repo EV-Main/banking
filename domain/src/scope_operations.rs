@@ -98,8 +98,8 @@ pub fn max_line(lines: &[RequestedLine]) -> Usdt {
 	lines.iter().map(|line| line.amount).max().unwrap_or(Usdt::ZERO)
 }
 
-/// Why money leaves a scope account for users' compartments (`PayoutReason`). The first three
-/// are a client's automatic reasons; [`Self::Approved`] is banking executing an approved
+/// Why money leaves a scope account for users' compartments (`PayoutReason`). All but
+/// [`Self::Approved`] are a client's automatic reasons; [`Self::Approved`] is banking executing an approved
 /// `RequestPayout`, never something a client may name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case", const_into_str)]
@@ -107,6 +107,8 @@ pub enum PayoutReason {
 	Redemption,
 	Book,
 	FeeRebate,
+	/// What a service charged for something it then could not deliver, returned.
+	Refund,
 	Approved,
 }
 
@@ -210,9 +212,9 @@ impl ScopePayout {
 			return Err(DomainError::Validation("one user may appear once in a payout".into()));
 		}
 		match (terms.reason, terms.operation_id) {
-			(PayoutReason::Approved, Some(_)) | (PayoutReason::Redemption | PayoutReason::Book | PayoutReason::FeeRebate, None) => {}
+			(PayoutReason::Approved, Some(_)) | (PayoutReason::Redemption | PayoutReason::Book | PayoutReason::FeeRebate | PayoutReason::Refund, None) => {}
 			(PayoutReason::Approved, None) => return Err(DomainError::Validation("an approved payout names its operation".into())),
-			(PayoutReason::Redemption | PayoutReason::Book | PayoutReason::FeeRebate, Some(_)) => {
+			(PayoutReason::Redemption | PayoutReason::Book | PayoutReason::FeeRebate | PayoutReason::Refund, Some(_)) => {
 				return Err(DomainError::Validation("an automatic payout executes no operation".into()));
 			}
 		}

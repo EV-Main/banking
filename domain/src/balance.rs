@@ -246,6 +246,10 @@ pub enum TransferCode {
 	/// (`ScopeLedgerService.Charge`): `Dr scope_claim:<scope>:<user> / Cr
 	/// scope_account:<scope>:<label>`, posted at once.
 	ScopeCharge,
+	/// The part of a person-started hold or charge its compartment could not cover, taken from
+	/// the user's `main` (`Dr user:<id> / Cr scope_claim:<scope>:<id>`), and what of it a
+	/// release gives back (the reverse pair). Linked with the draw it serves.
+	ScopeSpill,
 }
 
 impl TransferCode {
@@ -270,6 +274,7 @@ impl TransferCode {
 			Self::InvoicePayment => 58,
 			Self::ScopePayout => 59,
 			Self::ScopeCharge => 60,
+			Self::ScopeSpill => 62,
 		}
 	}
 }
@@ -570,6 +575,7 @@ mod tests {
 			TransferCode::InvoicePayment,
 			TransferCode::ScopePayout,
 			TransferCode::ScopeCharge,
+			TransferCode::ScopeSpill,
 		]
 		.map(TransferCode::code);
 		assert_unique("a transfer", live_transfer_codes.iter().copied().chain(TransferCode::RETIRED).collect());

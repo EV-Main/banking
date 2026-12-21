@@ -262,6 +262,7 @@ fn operation_event(recorded: &RecordedOperation, kind: MoneyEventKind, version: 
 		counterparty_scope,
 		failure_reason: failure_reason.to_owned(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![terms.client.clone()],
 	}
 }

@@ -32,6 +32,7 @@ mod scope_ledger_listener;
 mod scope_mandate_requests;
 mod scope_mandates;
 mod scope_payouts;
+mod scope_spill;
 mod treasury;
 mod users_repository;
 mod wallet_rail_gating;

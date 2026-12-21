@@ -28,9 +28,7 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::common;
-
-use crate::common::ledger_for;
+use crate::{common, common::ledger_for};
 
 struct Harness {
 	pool: PgPool,

@@ -119,6 +119,7 @@ async fn holder(h: &Harness) -> (ClientId, ScopeId, Grants) {
 		scope: scope.clone(),
 		label_prefix: "alloc:".into(),
 		compartments: true,
+		unit: false,
 	}])
 	.unwrap();
 	ledger_app::open_account(&ports(h, &grants), &client, &scope, &label("alloc:x"), &key()).await.unwrap();
@@ -133,6 +134,7 @@ fn reserve_request(scope: &ScopeId, auth_subject: &str, amount: &str, idempotenc
 		ttl_seconds: 0,
 		subject_ref: SubjectRef::parse("subscription:4f0c2d1e-0000-4000-8000-0123456789ab").unwrap(),
 		idempotency_key: idempotency_key.to_owned(),
+		started_by_person: false,
 	}
 }
 
@@ -200,6 +202,7 @@ async fn a_hold_needs_the_compartments_grant_a_known_scope_and_a_mandate() {
 		scope: scope.clone(),
 		label_prefix: "alloc:".into(),
 		compartments: false,
+		unit: false,
 	}])
 	.unwrap();
 	assert_eq!(
@@ -332,18 +335,21 @@ async fn a_client_lists_only_its_own_active_holds_filtered_and_paged() {
 			scope: first.clone(),
 			label_prefix: "alloc:".into(),
 			compartments: true,
+			unit: false,
 		},
 		Grant {
 			client: client.clone(),
 			scope: second.clone(),
 			label_prefix: "alloc:".into(),
 			compartments: true,
+			unit: false,
 		},
 		Grant {
 			client: neighbour.clone(),
 			scope: first.clone(),
 			label_prefix: "panel:".into(),
 			compartments: true,
+			unit: false,
 		},
 	])
 	.unwrap();
@@ -517,6 +523,7 @@ async fn a_hold_is_its_placers_alone() {
 			scope: scope.clone(),
 			label_prefix: "alloc:".into(),
 			compartments: true,
+			unit: false,
 		}];
 		(client, scope, list)
 	};
@@ -526,6 +533,7 @@ async fn a_hold_is_its_placers_alone() {
 		scope: scope.clone(),
 		label_prefix: "panel:".into(),
 		compartments: true,
+		unit: false,
 	});
 	let grants = Grants::new(grants_list).unwrap();
 	let (user_id, user) = user_with(&h, &scope, "5").await;

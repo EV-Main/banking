@@ -40,13 +40,22 @@ pub struct ChargeTerms {
 	pub subject_ref: SubjectRef,
 	/// The mandate the charge drew on.
 	pub mandate_id: uuid::Uuid,
+	/// What the charge took from `main` into the compartment first.
+	pub spilled: Usdt,
+	pub started_by_person: bool,
 }
 
 /// The canonical rendering stored beside a `Charge` idempotency key: every field the request
 /// carries, length-prefixed, so a repeat that differs in any of them is a conflict. The user is
 /// named as the client named them (`auth_subject`), not by the id banking resolved it to.
-pub fn canonical_request(auth_subject: &str, to: &ScopeAccountLabel, amount: Usdt, subject_ref: &SubjectRef, memo: &str) -> String {
-	canonical(&[auth_subject, to.as_str(), &amount.base_units().to_string(), subject_ref.as_str(), memo])
+pub fn canonical_request(auth_subject: &str, to: &ScopeAccountLabel, amount: Usdt, subject_ref: &SubjectRef, memo: &str, started_by_person: bool) -> String {
+	let amount = amount.base_units().to_string();
+	let mut fields = vec![auth_subject, to.as_str(), &amount, subject_ref.as_str(), memo];
+	// Only when set, so a key recorded before the flag existed still reads as the same terms.
+	if started_by_person {
+		fields.push("person");
+	}
+	canonical(&fields)
 }
 
 /// A one-off debit of a user's compartment into a scope account.
@@ -68,6 +77,7 @@ impl ScopeCharge {
 			user: requested.terms.user,
 			to_label: requested.terms.to.clone(),
 			amount: requested.terms.amount,
+			spilled: requested.terms.spilled,
 		});
 		Ok(requested)
 	}
@@ -86,6 +96,9 @@ impl ScopeCharge {
 			return Err(DomainError::Forbidden(format!("{} is banking's own account", terms.to)));
 		}
 		validate_memo(&terms.memo)?;
+		if terms.spilled > terms.amount {
+			return Err(DomainError::Validation("a charge spills no more than it takes".into()));
+		}
 		Ok(Self { id, terms, pending: Vec::new() })
 	}
 
@@ -118,13 +131,16 @@ impl AggregateRoot for ScopeCharge {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChargeEvent {
 	/// Relay: post `Dr scope_claim:<scope>:<user> / Cr scope_account:<scope>:<to_label>` for
-	/// `amount`.
+	/// `amount`, linked after posting `spilled` from `main` into the compartment when there is
+	/// any.
 	Charged {
 		charge_id: ChargeId,
 		scope: ScopeId,
 		user: UserId,
 		to_label: ScopeAccountLabel,
 		amount: Usdt,
+		#[serde(default)] // events recorded before spills carry none
+		spilled: Usdt,
 	},
 }
 
@@ -154,6 +170,8 @@ mod tests {
 			memo: memo.to_owned(),
 			subject_ref: SubjectRef::parse("order:4f0c1b2e-0000-4000-8000-000000000001").unwrap(),
 			mandate_id: uuid::Uuid::new_v4(),
+			spilled: Usdt::ZERO,
+			started_by_person: false,
 		}
 	}
 
@@ -194,14 +212,15 @@ mod tests {
 		let other = ScopeAccountLabel::parse("sale").unwrap();
 		let one = Usdt::parse_decimal("1").unwrap();
 		let reference = SubjectRef::parse("order:4f0c1b2e-0000-4000-8000-000000000001").unwrap();
-		let base = canonical_request("user-a", &to, one, &reference, "m");
-		assert_eq!(base, canonical_request("user-a", &to, one, &reference, "m"));
+		let base = canonical_request("user-a", &to, one, &reference, "m", false);
+		assert_eq!(base, canonical_request("user-a", &to, one, &reference, "m", false));
 		for different in [
-			canonical_request("user-b", &to, one, &reference, "m"),
-			canonical_request("user-a", &other, one, &reference, "m"),
-			canonical_request("user-a", &to, Usdt::parse_decimal("2").unwrap(), &reference, "m"),
-			canonical_request("user-a", &to, one, &SubjectRef::parse("order:4f0c1b2e-0000-4000-8000-000000000002").unwrap(), "m"),
-			canonical_request("user-a", &to, one, &reference, "n"),
+			canonical_request("user-b", &to, one, &reference, "m", false),
+			canonical_request("user-a", &other, one, &reference, "m", false),
+			canonical_request("user-a", &to, Usdt::parse_decimal("2").unwrap(), &reference, "m", false),
+			canonical_request("user-a", &to, one, &SubjectRef::parse("order:4f0c1b2e-0000-4000-8000-000000000002").unwrap(), "m", false),
+			canonical_request("user-a", &to, one, &reference, "n", false),
+			canonical_request("user-a", &to, one, &reference, "m", true),
 		] {
 			assert_ne!(base, different);
 		}

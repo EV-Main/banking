@@ -55,18 +55,23 @@ pub(crate) async fn users_by_subject(conn: &mut PgConnection, subjects: &[String
 	if subjects.is_empty() {
 		return Ok(Vec::new());
 	}
-	let rows: Vec<(String, Uuid, bool)> = sqlx::query_as("SELECT auth_subject, id, (frozen OR status = 'disabled') FROM users WHERE auth_subject = ANY($1)")
+	let rows: Vec<(String, Uuid, bool, i32)> = sqlx::query_as("SELECT auth_subject, id, (frozen OR status = 'disabled'), kyc_level FROM users WHERE auth_subject = ANY($1)")
 		.bind(subjects)
 		.fetch_all(conn)
 		.await
 		.map_err(repo_err)?;
-	Ok(rows
-		.into_iter()
-		.map(|(auth_subject, id, blocked)| ResolvedUser {
-			auth_subject,
-			user: HoldUser { id: UserId::from_raw(id), blocked },
+	rows.into_iter()
+		.map(|(auth_subject, id, blocked, kyc_level)| {
+			Ok(ResolvedUser {
+				auth_subject,
+				user: HoldUser {
+					id: UserId::from_raw(id),
+					blocked,
+					kyc_level: u32::try_from(kyc_level).map_err(|_| DomainError::Repository(format!("user {id}: negative kyc_level {kyc_level}")))?,
+				},
+			})
 		})
-		.collect())
+		.collect()
 }
 
 /// Σ the client's automatic payouts in the scope over the rolling 24 h, `pending` and `posted`.

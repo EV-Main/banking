@@ -819,6 +819,8 @@ struct GrantEntry {
 	label_prefix: String,
 	#[serde(default)]
 	compartments: bool,
+	#[serde(default)]
+	unit: bool,
 }
 
 /// Build the rustls server config the listener will run: the certificate chain, its private
@@ -983,6 +985,7 @@ impl ScopeLedgerSettings {
 					scope: ScopeId::parse(&entry.scope)?,
 					label_prefix: entry.label_prefix,
 					compartments: entry.compartments,
+					unit: entry.unit,
 				})
 			})
 			.collect::<Result<Vec<_>, domain::error::DomainError>>()

@@ -209,6 +209,7 @@ fn operation_to_proto(operation: MandateOperation) -> pb::MandateOperation {
 		MandateOperation::Reserve => pb::MandateOperation::Reserve,
 		MandateOperation::Charge => pb::MandateOperation::Charge,
 		MandateOperation::BookFill => pb::MandateOperation::BookFill,
+		MandateOperation::Spill => pb::MandateOperation::Spill,
 	}
 }
 
@@ -282,6 +283,11 @@ fn compartment_to_proto(view: &CompartmentView, kyc_level: u32) -> pb::Compartme
 		held: view.held.to_decimal_string(),
 		total: view.total.to_decimal_string(),
 		policy: view.scope.as_ref().map(|scope| policy_to_proto(scope, scope.policy.admits_kyc(kyc_level))),
+		unit: view.scope.as_ref().and_then(|scope| scope.unit.as_ref()).map(|unit| pb::ScopeUnit {
+			name: unit.name().to_owned(),
+			symbol: unit.symbol().to_owned(),
+			usd_micros: unit.usd_micros(),
+		}),
 	}
 }
 

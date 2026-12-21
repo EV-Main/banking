@@ -313,6 +313,7 @@ pub fn mandate_operation_name(raw: i32) -> &'static str {
 		Ok(bk::MandateOperation::Reserve) => "reserve",
 		Ok(bk::MandateOperation::Charge) => "charge",
 		Ok(bk::MandateOperation::BookFill) => "book_fill",
+		Ok(bk::MandateOperation::Spill) => "spill",
 		Ok(bk::MandateOperation::Unspecified) | Err(_) => "unspecified",
 	}
 }
