@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use domain::{
 	error::DomainError,
 	money::Usdt,
-	scopes::{CompartmentMove, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState},
+	scope_ledger::ClientId,
+	scopes::{CompartmentMove, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
 	users::UserId,
 };
 
@@ -22,6 +23,8 @@ pub struct ScopeRecord {
 	pub policy: ScopePolicy,
 	/// When the policy last changed, unix seconds.
 	pub policy_updated_at: i64,
+	/// What the scope's service sells in, when it published one.
+	pub unit: Option<ScopeUnit>,
 }
 
 /// A move as it was recorded, with where it stands now.
@@ -93,6 +96,9 @@ pub trait CompartmentStore: Send + Sync {
 
 	/// One scope, or `None` when banking does not know it.
 	async fn scope(&self, id: &ScopeId) -> Result<Option<ScopeRecord>, DomainError>;
+
+	/// Set `scope`'s unit, replacing the one before; when it was set, unix seconds.
+	async fn publish_unit(&self, scope: &ScopeId, unit: &ScopeUnit, by: &ClientId) -> Result<i64, DomainError>;
 
 	/// The move the user recorded under `idempotency_key`, if any.
 	async fn find_move(&self, user: UserId, idempotency_key: &str) -> Result<Option<RecordedMove>, DomainError>;

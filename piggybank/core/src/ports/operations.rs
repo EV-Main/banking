@@ -1,8 +1,8 @@
 //! The operation-feed port — the caller's activity timeline as one time-ordered
 //! stream.
 //!
-//! A **query-side** port (CQRS read model), not a repository: it spans two
-//! projections (deposits, withdrawals) and owns neither. Nothing here writes, so there is no aggregate to hang a
+//! A **query-side** port (CQRS read model), not a repository: it spans the
+//! projections of every money movement of the caller's and owns none. Nothing here writes, so there is no aggregate to hang a
 //! [`Repository`](domain::architecture::Repository) marker on — like [`Deposits`](super::Deposits)
 //! it is a plain driven port. The write side stays exactly where it was; this reads
 //! the projections those aggregates already maintain.
@@ -16,6 +16,7 @@ use async_trait::async_trait;
 use domain::{
 	error::DomainError,
 	money::{Network, TxRef, Usdt},
+	scopes::{Compartment, MoveState, ScopeId},
 	users::UserId,
 	withdrawals::WithdrawalState,
 };
@@ -66,6 +67,36 @@ pub enum Operation {
 		tx_ref: Option<TxRef>,
 		created_at: i64,
 	},
+	/// The caller's own move between `main` and a compartment.
+	Move {
+		id: Uuid,
+		from: Compartment,
+		to: Compartment,
+		amount: Usdt,
+		state: MoveState,
+		created_at: i64,
+	},
+	/// What a draw the caller started took from `main` into its compartment, or (from the
+	/// compartment back to `main`) what a released hold gave back of it.
+	Spill {
+		id: String,
+		from: Compartment,
+		to: Compartment,
+		amount: Usdt,
+		state: MoveState,
+		created_at: i64,
+	},
+	/// A scope's service charging the caller's compartment under their mandate.
+	Charge {
+		id: Uuid,
+		scope: ScopeId,
+		amount: Usdt,
+		memo: String,
+		state: MoveState,
+		created_at: i64,
+	},
+	/// A scope's service taking held money from the caller's compartment.
+	Capture { id: String, scope: ScopeId, amount: Usdt, created_at: i64 },
 }
 
 impl Operation {
@@ -73,7 +104,12 @@ impl Operation {
 	/// merged on.
 	pub fn created_at(&self) -> i64 {
 		match self {
-			Self::Deposit { created_at, .. } | Self::Withdrawal { created_at, .. } => *created_at,
+			Self::Deposit { created_at, .. }
+			| Self::Withdrawal { created_at, .. }
+			| Self::Move { created_at, .. }
+			| Self::Spill { created_at, .. }
+			| Self::Charge { created_at, .. }
+			| Self::Capture { created_at, .. } => *created_at,
 		}
 	}
 
@@ -82,6 +118,11 @@ impl Operation {
 		match self {
 			Self::Deposit { .. } => "deposit",
 			Self::Withdrawal { .. } => "withdrawal",
+			Self::Move { .. } => "move",
+			Self::Spill { from: Compartment::Main, .. } => "spill",
+			Self::Spill { .. } => "spill_return",
+			Self::Charge { .. } => "charge",
+			Self::Capture { .. } => "capture",
 		}
 	}
 }

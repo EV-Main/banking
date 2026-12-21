@@ -782,9 +782,12 @@ pub fn ensure_bridge_is_authenticated(app_env: &str, addr: &str, ca_file: Option
 /// ```json
 /// {
 ///   "clients": [{ "client_id": "invest", "cert_sha256": ["<64 hex>"] }],
-///   "grants": [{ "client_id": "invest", "scope": "invest", "label_prefix": "alloc:", "compartments": false }]
+///   "grants": [{ "client_id": "invest", "scope": "invest", "label_prefix": "alloc:", "compartments": false, "unit": false }]
 /// }
 /// ```
+///
+/// `compartments` lets the client near users' compartments (mandates, holds, charges, payouts
+/// into them); `unit` makes it the one client whose `PublishUnit` sets the scope's unit.
 ///
 /// `cert_sha256` is the SHA-256 of the client certificate's DER bytes, lowercase hex
 /// (`openssl x509 -in client.pem -outform der | openssl dgst -sha256`); list two to rotate.
@@ -819,6 +822,8 @@ struct GrantEntry {
 	label_prefix: String,
 	#[serde(default)]
 	compartments: bool,
+	#[serde(default)]
+	unit: bool,
 }
 
 /// Build the rustls server config the listener will run: the certificate chain, its private
@@ -983,6 +988,7 @@ impl ScopeLedgerSettings {
 					scope: ScopeId::parse(&entry.scope)?,
 					label_prefix: entry.label_prefix,
 					compartments: entry.compartments,
+					unit: entry.unit,
 				})
 			})
 			.collect::<Result<Vec<_>, domain::error::DomainError>>()

@@ -28,6 +28,7 @@ export type {
   BankingV1DepositList as DepositList,
   // The unified activity timeline — one read model over deposits and withdrawals.
   BankingV1Operation as Operation,
+  BankingV1OperationList as OperationList,
   // One compartment's balance (`GET /api/wallet/compartment?scope=`).
   BankingV1Compartment as Compartment,
   BankingV1CompartmentList as CompartmentList,

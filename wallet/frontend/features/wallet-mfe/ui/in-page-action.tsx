@@ -2,9 +2,11 @@ import { useT } from "@evinvest/i18n/react";
 
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 
+import { X } from "lucide-react";
+
 import { Alert, AlertTitle, Button, Card, CardContent, CardHeader, CardTitle } from "@evinvest/uikit";
 
-import { ConfirmStep, StepupSurface, useIntentFlow, type IntentFlowControls } from "@/features/wallet-intent";
+import { ConfirmStep, directForm, IntentErrorAlert, StepupSurface, useIntentFlow, type IntentFlowControls } from "@/features/wallet-intent";
 
 import { intentClientFor } from "../api/wallet-intents";
 import { escapeCloses } from "../lib/escape-closes";
@@ -13,8 +15,8 @@ import type { WalletAction } from "../lib/wallet-action";
 import { ActionRoot } from "./action-root";
 import type { ActionFormProps } from "./form-parts";
 import { MandateForm } from "./mandate-form";
-import { MoveForm } from "./move-form";
 import { PayForm } from "./pay-form";
+import { Transfer, type TransferAct } from "./transfer";
 import { WithdrawForm } from "./withdraw-form";
 
 export interface InPageActionProps {
@@ -32,6 +34,8 @@ export interface InPageActionProps {
   request: string | null;
   /** How the action ended, read from the flow at the moment the form closes. */
   onClose: (closed: ClosedAction) => void;
+  /** The BFF ran the act: the figures around the form are stale from here on. */
+  onDone: () => void;
   /** The same action as an `ev:wallet-action` offer, for when the step-up cannot load here. */
   onFallback: () => void;
 }
@@ -42,13 +46,13 @@ function ActionForm({ props, controls, onCancel }: { props: InPageActionProps; c
     draft: controls.draft,
     busy: flow.phase === "creating",
     error: flow.phase === "editing" ? flow.error : null,
-    onSubmit: controls.submit,
+    onSubmit: (request) => controls.submit(request, false),
     onCancel,
   };
   switch (props.action) {
-    // `actionMode` opens neither without a scope; the popup handles that case.
     case "move":
-      return props.scope === null ? null : <MoveForm {...form} scope={props.scope} />;
+      throw new Error("a transfer is not an action form");
+    // `actionMode` opens it only with a scope; the popup handles the rest.
     case "pay":
       return props.scope === null ? null : <PayForm {...form} scope={props.scope} invoice={props.invoice} />;
     case "mandate":
@@ -56,6 +60,31 @@ function ActionForm({ props, controls, onCancel }: { props: InPageActionProps; c
     case "withdraw":
       return <WithdrawForm {...form} origin={props.origin} />;
   }
+}
+
+/**
+ * The transfer goes straight through: the form is the consent, so its intent is confirmed at
+ * once, or its step-up opens when the BFF asks for one. Only an unclear outcome or changed
+ * terms bring up the terms screen.
+ */
+function IntentTransfer({ origin, scope, controls }: { origin: string; scope: string; controls: IntentFlowControls<WalletAction> }) {
+  const t = useT();
+  const form = directForm(controls);
+  const draft = controls.draft?.kind === "move" ? controls.draft.params : null;
+  const done = controls.flow.phase === "done";
+  if (form === null && !done) return <ConfirmStep kind="move" controls={controls} />;
+  const act: TransferAct = {
+    busy: form !== null && form.busy,
+    error: form && <IntentErrorAlert error={form.error} />,
+    status: controls.stepping && (
+      <p role="status" className="m-0 text-center text-xs text-ink-soft">
+        {t("walletMfe.stepupWaiting", "Confirm the transfer in the window that opened.")}
+      </p>
+    ),
+    done: done ? draft : null,
+    send: (params) => controls.submit({ kind: "move", params }, true),
+  };
+  return <Transfer origin={origin} scope={scope} initial={draft} preselect={scope} act={act} />;
 }
 
 /**
@@ -83,20 +112,22 @@ function useFocusAcrossPhases(phase: string) {
 export function InPageAction(props: InPageActionProps) {
   const t = useT();
   const titleId = useId();
-  // Nothing to do on the answer itself: the form reports the flow as it stands when it closes.
-  const controls = useIntentFlow<WalletAction>(intentClientFor(props.origin), () => undefined);
+  // The host hears the answer when the form closes, as the flow then stands.
+  const controls = useIntentFlow<WalletAction>(intentClientFor(props.origin), props.onDone);
   const region = useFocusAcrossPhases(controls.flow.phase);
   const editing = controls.flow.phase === "editing" || controls.flow.phase === "creating";
+  const transfer = props.action === "move" ? directForm(controls) : null;
+  const closable = transfer ? !transfer.busy : escapeCloses(controls.flow.phase);
   const close = () => props.onClose(closedAction(controls.flow));
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !escapeCloses(controls.flow.phase)) return;
+    if (event.key !== "Escape" || !closable) return;
     // The page around the form has its own Escape handlers; this one is the form's alone.
     event.stopPropagation();
     event.preventDefault();
     close();
   };
   const titles: Record<WalletAction, string> = {
-    move: t("walletAction.moveTitle", "Move funds"),
+    move: t("walletMfe.transfer", "Transfer"),
     pay: t("walletMfe.payInvoice", "Pay invoice"),
     mandate: t("walletMfe.mandateTitle", "Allow a service to use your funds"),
     withdraw: t("ui.withdraw", "Withdraw"),
@@ -107,11 +138,18 @@ export function InPageAction(props: InPageActionProps) {
     <>
       <ActionRoot sheetHref={props.sheetHref}>
         <Card ref={region} role="region" aria-labelledby={titleId} tabIndex={-1} className="outline-none" onKeyDown={onKeyDown}>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
             <CardTitle id={titleId}>{titles[props.action]}</CardTitle>
+            {closable && (
+              <Button type="button" variant="ghost" size="sm" icon aria-label={t("walletMfe.close", "Close")} onClick={close}>
+                <X aria-hidden />
+              </Button>
+            )}
           </CardHeader>
           <CardContent>
-            {editing ? (
+            {props.action === "move" && props.scope !== null ? (
+              <IntentTransfer origin={props.origin} scope={props.scope} controls={controls} />
+            ) : editing ? (
               <ActionForm props={props} controls={controls} onCancel={close} />
             ) : controls.flow.phase === "done" ? (
               <div className="flex flex-col items-start gap-4">

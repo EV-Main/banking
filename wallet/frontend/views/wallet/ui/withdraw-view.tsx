@@ -167,7 +167,7 @@ export function WithdrawView({ initialNetwork, onWithdrawn }: { initialNetwork?:
               size="lg"
               disabled={!valid}
               aria-busy={flow.phase === "creating"}
-              onClick={() => controls.submit({ kind: "withdraw", params: { network, address: address.trim(), amount: amount.trim() } })}
+              onClick={() => controls.submit({ kind: "withdraw", params: { network, address: address.trim(), amount: amount.trim() } }, false)}
               className="w-full font-semibold"
             >
               {flow.phase === "creating" && <Spinner aria-hidden />}

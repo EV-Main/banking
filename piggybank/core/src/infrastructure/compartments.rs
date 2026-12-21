@@ -12,7 +12,8 @@ use domain::{
 	architecture::{AggregateRoot, DomainEvent},
 	error::DomainError,
 	money::Usdt,
-	scopes::{Compartment, CompartmentEvent, CompartmentMove, CompartmentMoveId, MAX_MOVES_PER_MINUTE, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState},
+	scope_ledger::ClientId,
+	scopes::{Compartment, CompartmentEvent, CompartmentMove, CompartmentMoveId, MAX_MOVES_PER_MINUTE, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
 	users::UserId,
 };
 use sqlx::{PgConnection, PgPool};
@@ -66,8 +67,8 @@ macro_rules! select_scopes {
 		 COALESCE(p.auto_payout_per_op, '1000000000000000000000'), COALESCE(p.auto_payout_24h, '5000000000000000000000'), \
 		 COALESCE(p.auto_transfer_per_op, '1000000000000000000000'), COALESCE(p.auto_transfer_24h, '5000000000000000000000'), \
 		 COALESCE(p.scope_budget_24h, '5000000000000000000000'), \
-		 EXTRACT(EPOCH FROM COALESCE(p.updated_at, s.created_at))::BIGINT \
-		 FROM scopes s LEFT JOIN scope_policies p ON p.scope = s.id"
+		 EXTRACT(EPOCH FROM COALESCE(p.updated_at, s.created_at))::BIGINT, u.name, u.symbol, u.usd_micros \
+		 FROM scopes s LEFT JOIN scope_policies p ON p.scope = s.id LEFT JOIN scope_units u ON u.scope = s.id"
 	};
 }
 macro_rules! concat_move_select {
@@ -101,6 +102,9 @@ type ScopeRow = (
 	String,
 	String,
 	i64,
+	Option<String>,
+	Option<String>,
+	Option<i64>,
 );
 
 fn amount(column: &str, raw: &str) -> Result<Usdt, DomainError> {
@@ -114,7 +118,24 @@ fn limit(column: &str, raw: Option<String>) -> Result<Option<Usdt>, DomainError>
 }
 
 fn scope_record(row: ScopeRow) -> Result<ScopeRecord, DomainError> {
-	let (id, state, display_name, min_kyc_level, max_per_move, max_moved_in_24h, max_balance, payout_per_op, payout_24h, transfer_per_op, transfer_24h, budget_24h, updated_at) = row;
+	let (
+		id,
+		state,
+		display_name,
+		min_kyc_level,
+		max_per_move,
+		max_moved_in_24h,
+		max_balance,
+		payout_per_op,
+		payout_24h,
+		transfer_per_op,
+		transfer_24h,
+		budget_24h,
+		updated_at,
+		unit_name,
+		unit_symbol,
+		unit_micros,
+	) = row;
 	let corrupt = |what: &str, e: DomainError| DomainError::Repository(format!("scope {id}: {what}: {e}"));
 	Ok(ScopeRecord {
 		id: ScopeId::parse(&id).map_err(|e| corrupt("id", e))?,
@@ -132,6 +153,18 @@ fn scope_record(row: ScopeRow) -> Result<ScopeRecord, DomainError> {
 			scope_budget_24h: amount("scope_budget_24h", &budget_24h)?,
 		},
 		policy_updated_at: updated_at,
+		unit: match (unit_name, unit_symbol, unit_micros) {
+			(Some(name), Some(symbol), Some(micros)) => Some(
+				ScopeUnit::new(
+					name,
+					symbol,
+					u64::try_from(micros).map_err(|_| DomainError::Repository(format!("scope {id}: negative unit rate")))?,
+				)
+				.map_err(|e| corrupt("unit", e))?,
+			),
+			(None, None, None) => None,
+			_ => return Err(DomainError::Repository(format!("scope {id}: a unit row with a NULL column"))),
+		},
 	})
 }
 
@@ -223,6 +256,25 @@ impl CompartmentStore for PgCompartments {
 
 	async fn scope(&self, id: &ScopeId) -> Result<Option<ScopeRecord>, DomainError> {
 		scope_on(&self.pool, SELECT_ONE_SCOPE, id).await
+	}
+
+	async fn publish_unit(&self, scope: &ScopeId, unit: &ScopeUnit, by: &ClientId) -> Result<i64, DomainError> {
+		let updated_at = sqlx::query_scalar(
+			"INSERT INTO scope_units (scope, name, symbol, usd_micros, published_by) VALUES ($1, $2, $3, $4, $5) \
+			 ON CONFLICT (scope) DO UPDATE SET name = EXCLUDED.name, symbol = EXCLUDED.symbol, usd_micros = EXCLUDED.usd_micros, \
+			   published_by = EXCLUDED.published_by, updated_at = now() \
+			 RETURNING EXTRACT(EPOCH FROM updated_at)::BIGINT",
+		)
+		.bind(scope.as_str())
+		.bind(unit.name())
+		.bind(unit.symbol())
+		.bind(i64::try_from(unit.usd_micros()).map_err(|_| DomainError::Validation("usd_micros is past what banking stores".into()))?)
+		.bind(by.as_str())
+		.fetch_one(&self.pool)
+		.await
+		.map_err(repo_err)?;
+		*self.scopes.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+		Ok(updated_at)
 	}
 
 	async fn find_move(&self, user: UserId, idempotency_key: &str) -> Result<Option<RecordedMove>, DomainError> {

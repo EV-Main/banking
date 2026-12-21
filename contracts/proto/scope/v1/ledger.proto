@@ -94,10 +94,21 @@ syntax = "proto3";
 // USER CONSENT. A service never debits a user on its own word. Reserve and Charge draw
 // on the user's MANDATE for the calling client in the scope — granted by the user on
 // evinvest.ltd (`banking.v1.CompartmentService.GrantMandate`), capped per operation and
-// per rolling 24 h, listing the operations it allows. No live mandate, an operation it
-// does not list, or a cap it would break is FAILED_PRECONDITION `mandate_required`. A
-// one-off payment with no mandate is an invoice (`InvoiceService`), confirmed by the
-// user on evinvest.ltd.
+// per rolling 24 h, listing the operations it allows. No live mandate, or an operation it
+// does not list, is FAILED_PRECONDITION `mandate_required`; a cap it would break is
+// `mandate_cap`. A one-off payment with no mandate is an invoice (`InvoiceService`),
+// confirmed by the user on evinvest.ltd.
+//
+// SPILL. A user's compartment in a scope is what they allocated to it: the limit of what
+// runs without them. With SPILL in the mandate, a Reserve or Charge the client marks
+// `started_by_person` takes the compartment's shortfall from the user's `main` first — only
+// the shortfall, in one ledger chain with the draw, so both land or neither does — and the
+// answer says how much (`spilled`). The whole draw counts against the mandate's caps; the
+// scope's state and KYC floor apply to the spilled part as to a move in. Unmarked, or without
+// SPILL, a shortfall is `insufficient_funds`, as is one `main` cannot cover. A hold's void or
+// expiry gives back to `main` what of its spill no capture took (captures take the
+// compartment's own money first). Banking cannot see who clicked: the mark is the client's
+// word, which the person accepted by granting SPILL to that client.
 //
 // AUTOMATIC vs APPROVED. A saga's routine steps run at once: Capture of a hold, Payout
 // with an automatic reason, Transfer with `FEE_SWEEP`. Capture is bounded by the
@@ -112,13 +123,14 @@ syntax = "proto3";
 //
 // VISIBILITY. A client sees only what it is party to: holds it placed and charges it
 // made (anyone else's id is the same NOT_FOUND as an unknown one), operations it
-// requested, balances of accounts it owns. The balance of `(<scope>, fee)` is
-// banking's alone.
+// requested, balances of accounts it owns, and — while the user's mandate for it is live —
+// that user's compartment in the scope and, with SPILL, their `main` (`GetUserBalance`).
+// The balance of `(<scope>, fee)` is banking's alone.
 //
 // REFUSALS. A FAILED_PRECONDITION or PERMISSION_DENIED carries a machine reason as the
 // whole status message (`insufficient_funds`, `mandate_required`, `approval_required`,
 // `hold_not_active`, `invoice_not_open`, `invoice_processing`, `scope_frozen`, `scope_closed`,
-// `user_frozen`, `not_account_owner`, `not_granted`, `fee_route_unavailable`); clients branch on
+// `user_frozen`, `not_account_owner`, `not_granted`, `fee_route_unavailable`, `mandate_cap`); clients branch on
 // (code, message) and nothing else.
 //
 // AMOUNTS are decimal USDT STRINGS (proto3 has no u128; a string is lossless), strictly
@@ -129,8 +141,8 @@ syntax = "proto3";
 // digests are computed over canonical amounts.
 //
 // IDEMPOTENCY. Every mutating request carries an `idempotency_key` (1..128 chars,
-// opaque to banking), REQUIRED — empty is INVALID_ARGUMENT. (`InvoiceService.CancelInvoice`
-// alone carries none: it asks for one end state of one invoice, so a retry is a repeat.) Keys are unique per
+// opaque to banking), REQUIRED — empty is INVALID_ARGUMENT. (`InvoiceService.CancelInvoice` and
+// `PublishUnit` carry none: each asks for one end state, so a retry is a repeat.) Keys are unique per
 // (calling client, scope, RPC). A repeat with the same key and the same terms returns
 // the ORIGINAL result, even if the world moved since (a frozen scope, a prefix taken
 // away); the same key with different terms is ALREADY_EXISTS `idempotency_conflict` (that
@@ -147,6 +159,8 @@ syntax = "proto3";
 // exception: a caller that no longer holds ANY grant in the scope gets `not_granted`,
 // repeat or not. A saga retries with the key it stored before the first try.
 package scope.v1;
+
+import "scope/v1/mandates.proto";
 
 service ScopeLedgerService {
   // Open a scope account `(scope, label)` owned by the caller. The label is
@@ -270,6 +284,69 @@ service ScopeLedgerService {
   // lists as ACTIVE; one that is VOIDED, EXPIRED or CAPTURED does not list at all (read
   // it with `GetHold`).
   rpc ListHolds(ListHoldsRequest) returns (ListHoldsResponse);
+
+  // Set the scope's unit — the currency the scope's service sells in, which banking's wallet
+  // shows every balance of the scope in, beside USD. Money stays USDT; the unit is a view, at
+  // the rate given here, the current one replacing the last. Only the client granted `unit`
+  // in the scope may (else PERMISSION_DENIED `not_granted`).
+  rpc PublishUnit(PublishUnitRequest) returns (ScopeUnit);
+
+  // A user's money as a draw by the caller would see it now, and the caller's mandate from
+  // them: the caller's `compartments` grant and a live mandate of the user for it in the scope
+  // are required — otherwise, and for a subject banking has no wallet for, FAILED_PRECONDITION
+  // `mandate_required`, so a client cannot probe who has one.
+  rpc GetUserBalance(GetUserBalanceRequest) returns (UserBalance);
+}
+
+message PublishUnitRequest {
+  string scope = 1;
+  // Shown in full ("SA Tokens"): 1..32 characters of plain text.
+  string name = 2;
+  // [A-Z0-9]{1,8} ("SAT").
+  string symbol = 3;
+  // What one unit costs, in millionths of a USD; > 0.
+  uint64 usd_micros = 4;
+}
+
+message ScopeUnit {
+  string scope = 1;
+  string name = 2;
+  string symbol = 3;
+  uint64 usd_micros = 4;
+  // Unix seconds this rate was published.
+  int64 updated_at = 5;
+}
+
+message GetUserBalanceRequest {
+  string scope = 1;
+  string auth_subject = 2;
+}
+
+message UserBalance {
+  // What a Charge of the user's compartment is checked against now: the ledger's balance less
+  // its holds and every debit recorded and not yet posted. Decimal USDT.
+  string available = 1;
+  // Held by holds on the compartment (any client's).
+  string held = 2;
+  // What a spill could take from `main` now, measured as `available`; empty unless the
+  // mandate lists SPILL.
+  string main_available = 3;
+  // The caller's live mandate from the user in the scope, with what is used of it.
+  UserMandate mandate = 4;
+}
+
+message UserMandate {
+  string mandate_id = 1;
+  repeated MandateOperation operations = 2;
+  string cap_per_op = 3;
+  string cap_24h = 4;
+  string cap_outstanding = 5;
+  // Drawn in the rolling 24 h, as the caps count it.
+  string used_24h = 6;
+  // Held by the caller's active holds on the compartment now.
+  string outstanding = 7;
+  // Unix seconds; 0 = until revoked.
+  int64 expires_at = 8;
 }
 
 // One end of a money movement, inside the scope of the enclosing request or event
@@ -311,6 +388,8 @@ message ReserveRequest {
   uint32 ttl_seconds = 4;
   string idempotency_key = 5;
   string subject_ref = 6;
+  // The person started this draw (see SPILL); part of the idempotency terms.
+  bool started_by_person = 7;
 }
 
 enum HoldState {
@@ -346,6 +425,8 @@ message Hold {
   string mandate_id = 11;
   // The client that placed the hold — the only one that may capture, void or read it.
   string placed_by_client = 12;
+  // What the placement took from the user's `main` (SPILL), decimal USDT; "0" when nothing.
+  string spilled = 13;
 }
 
 message CaptureRequest {
@@ -379,6 +460,8 @@ message ChargeRequest {
   string subject_ref = 6;
   // Shown to the user in their wallet history, at most 140 chars, plain text.
   string memo = 7;
+  // The person started this draw (see SPILL); part of the idempotency terms.
+  bool started_by_person = 8;
 }
 
 message ScopeCharge {
@@ -393,6 +476,8 @@ message ScopeCharge {
   string mandate_id = 9;
   // The client that charged — the only one that sees the charge.
   string charged_by_client = 10;
+  // What the charge took from the user's `main` first (SPILL), decimal USDT; "0" when nothing.
+  string spilled = 11;
 }
 
 // Why money leaves a scope account for users' compartments without an approval.
@@ -405,6 +490,8 @@ enum PayoutReason {
   PAYOUT_REASON_BOOK = 2;
   // A fee charged in excess, returned.
   PAYOUT_REASON_FEE_REBATE = 3;
+  // What the service charged for something it then could not deliver, returned.
+  PAYOUT_REASON_REFUND = 4;
 }
 
 // Why money moves between scope accounts without an approval. Anything else is a

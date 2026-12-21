@@ -44,7 +44,7 @@ use domain::{
 	scope_ledger::{ClientDirectory, ClientId, Grants, HoldState, IDEMPOTENCY_CONFLICT, LedgerRefusal, MandateOperation, MoneyEventKind, SubjectRef, TransferReason},
 	scope_mandates::MandateRequest,
 	scope_operations::{OperationBody, OperationState, PayoutReason, RequestedLine},
-	scopes::{ScopeAccountLabel, ScopeId},
+	scopes::{ScopeAccountLabel, ScopeId, ScopeUnit},
 };
 use evbanking_auth::{Authenticate, Authorizer, MintService, TokenClass, TokenType, claims_of, grpc_auth_layer};
 use evbanking_contracts::scope::v1::{
@@ -532,6 +532,7 @@ impl ScopeLedgerService for ScopeLedgerSvc {
 			ttl_seconds: req.ttl_seconds,
 			subject_ref: subject_of(&req.subject_ref)?,
 			idempotency_key: req.idempotency_key,
+			started_by_person: req.started_by_person,
 		};
 		let recorded = ledger_app::reserve(&self.ports(), &client, parsed).await.map_err(|err| refused("Reserve", &client, err))?;
 		Ok(Response::new(hold_to_proto(&recorded)))
@@ -570,6 +571,49 @@ impl ScopeLedgerService for ScopeLedgerSvc {
 		Ok(Response::new(hold_to_proto(&recorded)))
 	}
 
+	async fn publish_unit(&self, request: Request<pb::PublishUnitRequest>) -> Result<Response<pb::ScopeUnit>, Status> {
+		let client = caller(&request)?;
+		let req = request.into_inner();
+		let scope = scope_of(&req.scope)?;
+		let unit = ScopeUnit::new(req.name, req.symbol, req.usd_micros).map_err(map_err)?;
+		let updated_at = ledger_app::publish_unit(&self.ports(), &client, &scope, &unit)
+			.await
+			.map_err(|err| refused("PublishUnit", &client, err))?;
+		Ok(Response::new(pb::ScopeUnit {
+			scope: scope.as_str().to_owned(),
+			name: unit.name().to_owned(),
+			symbol: unit.symbol().to_owned(),
+			usd_micros: unit.usd_micros(),
+			updated_at,
+		}))
+	}
+
+	async fn get_user_balance(&self, request: Request<pb::GetUserBalanceRequest>) -> Result<Response<pb::UserBalance>, Status> {
+		let client = caller(&request)?;
+		let req = request.into_inner();
+		let scope = scope_of(&req.scope)?;
+		let view = ledger_app::get_user_balance(&self.ports(), &client, &scope, &req.auth_subject)
+			.await
+			.map_err(|err| refused("GetUserBalance", &client, err))?;
+		let mandate = &view.mandate.mandate;
+		let caps = &mandate.terms.caps;
+		Ok(Response::new(pb::UserBalance {
+			available: view.available.to_decimal_string(),
+			held: view.held.to_decimal_string(),
+			main_available: view.main_available.map(Usdt::to_decimal_string).unwrap_or_default(),
+			mandate: Some(pb::UserMandate {
+				mandate_id: mandate.id.to_string(),
+				operations: mandate.terms.operations.iter().map(|operation| scope_operation_to_proto(*operation) as i32).collect(),
+				cap_per_op: caps.per_op.to_decimal_string(),
+				cap_24h: caps.per_24h.to_decimal_string(),
+				cap_outstanding: caps.outstanding.to_decimal_string(),
+				used_24h: view.mandate.usage.drawn_24h.to_decimal_string(),
+				outstanding: view.mandate.usage.outstanding.to_decimal_string(),
+				expires_at: mandate.terms.expires_at.unwrap_or(0),
+			}),
+		}))
+	}
+
 	async fn charge(&self, request: Request<pb::ChargeRequest>) -> Result<Response<pb::ScopeCharge>, Status> {
 		let client = caller(&request)?;
 		let req = request.into_inner();
@@ -581,6 +625,7 @@ impl ScopeLedgerService for ScopeLedgerSvc {
 			memo: req.memo,
 			subject_ref: subject_of(&req.subject_ref)?,
 			idempotency_key: req.idempotency_key,
+			started_by_person: req.started_by_person,
 		};
 		let recorded = charges_app::charge(&self.ports(), &client, parsed).await.map_err(|err| refused("Charge", &client, err))?;
 		Ok(Response::new(charge_to_proto(&recorded)))
@@ -593,6 +638,7 @@ impl ScopeLedgerService for ScopeLedgerSvc {
 			Ok(pb::PayoutReason::Redemption) => PayoutReason::Redemption,
 			Ok(pb::PayoutReason::Book) => PayoutReason::Book,
 			Ok(pb::PayoutReason::FeeRebate) => PayoutReason::FeeRebate,
+			Ok(pb::PayoutReason::Refund) => PayoutReason::Refund,
 			Ok(pb::PayoutReason::Unspecified) | Err(_) => return Err(Status::invalid_argument("reason is required")),
 		};
 		let parsed = PayoutRequest {
@@ -823,12 +869,22 @@ impl MandateRequestService for ScopeLedgerSvc {
 	}
 }
 
+fn scope_operation_to_proto(operation: MandateOperation) -> pb::MandateOperation {
+	match operation {
+		MandateOperation::Reserve => pb::MandateOperation::Reserve,
+		MandateOperation::Charge => pb::MandateOperation::Charge,
+		MandateOperation::BookFill => pb::MandateOperation::BookFill,
+		MandateOperation::Spill => pb::MandateOperation::Spill,
+	}
+}
+
 fn mandate_operation_of(raw: i32) -> Result<MandateOperation, Status> {
 	match pb::MandateOperation::try_from(raw) {
 		Ok(pb::MandateOperation::Reserve) => Ok(MandateOperation::Reserve),
 		Ok(pb::MandateOperation::Charge) => Ok(MandateOperation::Charge),
 		Ok(pb::MandateOperation::BookFill) => Ok(MandateOperation::BookFill),
-		Ok(pb::MandateOperation::Unspecified) | Err(_) => Err(Status::invalid_argument("operations must name RESERVE, CHARGE or BOOK_FILL")),
+		Ok(pb::MandateOperation::Spill) => Ok(MandateOperation::Spill),
+		Ok(pb::MandateOperation::Unspecified) | Err(_) => Err(Status::invalid_argument("operations must name RESERVE, CHARGE, BOOK_FILL or SPILL")),
 	}
 }
 
@@ -837,15 +893,7 @@ fn mandate_request_to_proto(request: &MandateRequest) -> pb::MandateRequest {
 	pb::MandateRequest {
 		request_id: request.id.to_string(),
 		scope: terms.scope.as_str().to_owned(),
-		operations: terms
-			.operations
-			.iter()
-			.map(|operation| match operation {
-				MandateOperation::Reserve => pb::MandateOperation::Reserve,
-				MandateOperation::Charge => pb::MandateOperation::Charge,
-				MandateOperation::BookFill => pb::MandateOperation::BookFill,
-			} as i32)
-			.collect(),
+		operations: terms.operations.iter().map(|operation| scope_operation_to_proto(*operation) as i32).collect(),
 		cap_per_op: terms.caps.per_op.to_decimal_string(),
 		cap_24h: terms.caps.per_24h.to_decimal_string(),
 		cap_outstanding: terms.caps.outstanding.to_decimal_string(),
@@ -909,6 +957,7 @@ fn hold_to_proto(recorded: &RecordedHold) -> pb::Hold {
 		subject_ref: terms.subject_ref.as_str().to_owned(),
 		mandate_id: terms.mandate_id.to_string(),
 		placed_by_client: terms.client.as_str().to_owned(),
+		spilled: terms.spilled.to_decimal_string(),
 	}
 }
 
@@ -965,6 +1014,7 @@ fn event_to_proto(event: &MoneyEventRecord) -> pb::MoneyEvent {
 			.collect(),
 		hold_remaining: event.hold_remaining.map(|remaining| remaining.to_decimal_string()).unwrap_or_default(),
 		paid_from: event.paid_from.clone(),
+		spilled: event.spilled.map(Usdt::to_decimal_string).unwrap_or_default(),
 		counterparty_scope: event.counterparty_scope.clone(),
 		failure_reason: event.failure_reason.clone(),
 	}
@@ -983,6 +1033,7 @@ fn charge_to_proto(recorded: &RecordedCharge) -> pb::ScopeCharge {
 		memo: terms.memo.clone(),
 		mandate_id: terms.mandate_id.to_string(),
 		charged_by_client: terms.client.as_str().to_owned(),
+		spilled: terms.spilled.to_decimal_string(),
 	}
 }
 
@@ -1043,6 +1094,7 @@ fn payout_to_proto(recorded: &RecordedPayout) -> pb::ScopePayout {
 			PayoutReason::Redemption => pb::PayoutReason::Redemption,
 			PayoutReason::Book => pb::PayoutReason::Book,
 			PayoutReason::FeeRebate => pb::PayoutReason::FeeRebate,
+			PayoutReason::Refund => pb::PayoutReason::Refund,
 			// An approved payout has no automatic reason; its operation says why.
 			PayoutReason::Approved => pb::PayoutReason::Unspecified,
 		} as i32,
@@ -1120,6 +1172,7 @@ mod tests {
 			scope: ScopeId::parse("invest").unwrap(),
 			label_prefix: "alloc:".into(),
 			compartments: false,
+			unit: false,
 		};
 		ScopeAuthSvc {
 			minter,

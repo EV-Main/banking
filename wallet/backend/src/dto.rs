@@ -313,6 +313,7 @@ pub fn mandate_operation_name(raw: i32) -> &'static str {
 		Ok(bk::MandateOperation::Reserve) => "reserve",
 		Ok(bk::MandateOperation::Charge) => "charge",
 		Ok(bk::MandateOperation::BookFill) => "book_fill",
+		Ok(bk::MandateOperation::Spill) => "spill",
 		Ok(bk::MandateOperation::Unspecified) | Err(_) => "unspecified",
 	}
 }
@@ -412,7 +413,17 @@ impl From<bk::ScopePolicy> for ScopePolicy {
 	}
 }
 
-/// One compartment of the caller: `main` or a scope. `policy` is `null` for `main`.
+/// The currency a scope's service sells in: `amount / (usd_micros / 1e6)` of it per USD.
+#[derive(Serialize)]
+pub struct ScopeUnit {
+	pub name: String,
+	pub symbol: String,
+	/// What one unit costs, in millionths of a USD, as a string.
+	pub usd_micros: String,
+}
+
+/// One compartment of the caller: `main` or a scope. `policy` and `unit` are `null` for
+/// `main`; `unit` also for a scope whose service published none.
 #[derive(Serialize)]
 pub struct Compartment {
 	pub scope: String,
@@ -421,6 +432,7 @@ pub struct Compartment {
 	pub held: String,
 	pub total: String,
 	pub policy: Option<ScopePolicy>,
+	pub unit: Option<ScopeUnit>,
 }
 
 impl From<bk::Compartment> for Compartment {
@@ -432,6 +444,11 @@ impl From<bk::Compartment> for Compartment {
 			held: c.held,
 			total: c.total,
 			policy: c.policy.map(ScopePolicy::from),
+			unit: c.unit.map(|u| ScopeUnit {
+				name: u.name,
+				symbol: u.symbol,
+				usd_micros: u.usd_micros.to_string(),
+			}),
 		}
 	}
 }
@@ -486,8 +503,14 @@ pub struct Operation {
 	pub network: String,
 	pub address: String,
 	pub tx_ref: String,
-	/// The compartment the row belongs to (`main` for every kind the feed carries).
+	/// The compartment the row belongs to: `main` for deposits and withdrawals, the one that
+	/// is not `main` for every other kind.
 	pub scope: String,
+	/// `move`, `spill` and `spill_return` only.
+	pub from_scope: String,
+	pub to_scope: String,
+	/// `charge` only: the service's words for it.
+	pub memo: String,
 }
 
 impl From<bk::Operation> for Operation {
@@ -504,6 +527,9 @@ impl From<bk::Operation> for Operation {
 			address: o.address,
 			tx_ref: o.tx_ref,
 			scope: o.scope,
+			from_scope: o.from_scope,
+			to_scope: o.to_scope,
+			memo: o.memo,
 		}
 	}
 }

@@ -25,7 +25,9 @@ use crate::{
 		scope_ledger::{PgScopeLedger, find_request, insert_request, key_lock, owner_on, raced_request},
 		scope_mandates,
 	},
-	ports::scope_ledger::{CaptureTarget, HoldAdmission, HoldChange, HoldChangeFacts, HoldFacts, HoldStore, HoldUser, MandateDraw, Recorded, RecordedHold, RequestKey, TransferError},
+	ports::scope_ledger::{
+		CaptureTarget, HoldAdmission, HoldChange, HoldChangeFacts, HoldFacts, HoldStore, HoldUser, MandateDraw, MandatedUser, Recorded, RecordedHold, RequestKey, TransferError,
+	},
 };
 
 fn repo_err(err: sqlx::Error) -> DomainError {
@@ -38,20 +40,21 @@ fn amount(column: &str, raw: &str) -> Result<Usdt, DomainError> {
 		.map_err(|_| DomainError::Repository(format!("{column} is not a base-unit amount: {raw:?}")))
 }
 
-type HoldRow = (Uuid, String, String, Uuid, String, String, String, String, i64, i64, Uuid, String, Option<i64>, i64);
+type HoldRow = (Uuid, String, String, Uuid, String, String, String, String, i64, i64, Uuid, String, Option<i64>, i64, String, bool);
 
 macro_rules! select_hold {
 	($tail:literal) => {
 		concat!(
 			"SELECT id, client_id, scope, user_id, auth_subject, amount, captured, state, version, pending_version, mandate_id, subject_ref, ",
-			"EXTRACT(EPOCH FROM expires_at)::BIGINT, EXTRACT(EPOCH FROM created_at)::BIGINT FROM scope_holds ",
+			"EXTRACT(EPOCH FROM expires_at)::BIGINT, EXTRACT(EPOCH FROM created_at)::BIGINT, spilled, started_by_person FROM scope_holds ",
 			$tail
 		)
 	};
 }
 
 fn recorded_hold(row: HoldRow) -> Result<RecordedHold, DomainError> {
-	let (id, client, scope, user, auth_subject, raw_amount, raw_captured, state, version, pending_version, mandate_id, subject_ref, expires_at, created_at) = row;
+	let (id, client, scope, user, auth_subject, raw_amount, raw_captured, state, version, pending_version, mandate_id, subject_ref, expires_at, created_at, raw_spilled, started_by_person) =
+		row;
 	let corrupt = |e: DomainError| DomainError::Repository(format!("scope hold {id}: {e}"));
 	let count = |raw: i64| u64::try_from(raw).map_err(|_| DomainError::Repository(format!("scope hold {id}: negative version {raw}")));
 	let terms = HoldTerms {
@@ -62,6 +65,8 @@ fn recorded_hold(row: HoldRow) -> Result<RecordedHold, DomainError> {
 		expires_at,
 		subject_ref: SubjectRef::parse(&subject_ref).map_err(corrupt)?,
 		mandate_id,
+		spilled: amount("spilled", &raw_spilled)?,
+		started_by_person,
 	};
 	let progress = HoldProgress {
 		captured: amount("captured", &raw_captured)?,
@@ -83,22 +88,32 @@ pub(crate) async fn db_now(conn: &mut PgConnection) -> Result<i64, DomainError> 
 
 macro_rules! user_standing {
 	($tail:literal) => {
-		concat!("SELECT id, (frozen OR status = 'disabled') FROM users ", $tail)
+		concat!("SELECT id, (frozen OR status = 'disabled'), kyc_level FROM users ", $tail)
 	};
 }
 
+type StandingRow = (Uuid, bool, i32);
+
+fn hold_user((id, blocked, kyc_level): StandingRow) -> Result<HoldUser, DomainError> {
+	Ok(HoldUser {
+		id: UserId::from_raw(id),
+		blocked,
+		kyc_level: u32::try_from(kyc_level).map_err(|_| DomainError::Repository(format!("user {id}: negative kyc_level {kyc_level}")))?,
+	})
+}
+
 pub(crate) async fn user_by_subject(conn: &mut PgConnection, auth_subject: &str) -> Result<Option<HoldUser>, DomainError> {
-	let row: Option<(Uuid, bool)> = sqlx::query_as(user_standing!("WHERE auth_subject = $1"))
+	let row: Option<StandingRow> = sqlx::query_as(user_standing!("WHERE auth_subject = $1"))
 		.bind(auth_subject)
 		.fetch_optional(conn)
 		.await
 		.map_err(repo_err)?;
-	Ok(row.map(|(id, blocked)| HoldUser { id: UserId::from_raw(id), blocked }))
+	row.map(hold_user).transpose()
 }
 
 async fn user_by_id(conn: &mut PgConnection, id: UserId) -> Result<Option<HoldUser>, DomainError> {
-	let row: Option<(Uuid, bool)> = sqlx::query_as(user_standing!("WHERE id = $1")).bind(id.raw()).fetch_optional(conn).await.map_err(repo_err)?;
-	Ok(row.map(|(id, blocked)| HoldUser { id: UserId::from_raw(id), blocked }))
+	let row: Option<StandingRow> = sqlx::query_as(user_standing!("WHERE id = $1")).bind(id.raw()).fetch_optional(conn).await.map_err(repo_err)?;
+	row.map(hold_user).transpose()
 }
 
 /// Write a changed hold's progress. Called only when the version moved.
@@ -119,6 +134,23 @@ async fn update_progress(conn: &mut PgConnection, hold: &Hold) -> Result<(), Dom
 
 #[async_trait]
 impl HoldStore for PgScopeLedger {
+	async fn mandated_user(&self, client: &ClientId, scope: &ScopeId, auth_subject: &str) -> Result<Option<MandatedUser>, DomainError> {
+		let mut conn = self.pool().acquire().await.map_err(repo_err)?;
+		let Some(user) = user_by_subject(&mut conn, auth_subject).await? else {
+			return Ok(None);
+		};
+		let Some(mandate) = scope_mandates::current(&mut conn, user.id, scope, client).await? else {
+			return Ok(None);
+		};
+		let usage = scope_mandates::usage(&mut conn, user.id, scope, client).await?;
+		let now = db_now(&mut conn).await?;
+		Ok(Some(MandatedUser {
+			user,
+			draw: MandateDraw { mandate, usage },
+			now,
+		}))
+	}
+
 	async fn hold(&self, client: &ClientId, scope: &ScopeId, id: Uuid) -> Result<Option<RecordedHold>, DomainError> {
 		sqlx::query_as::<_, HoldRow>(select_hold!("WHERE id = $1 AND scope = $2 AND client_id = $3"))
 			.bind(id)
@@ -162,6 +194,10 @@ impl HoldStore for PgScopeLedger {
 		// spendable the admission reads cannot be spent twice.
 		let mut mandate = None;
 		if let Some(user) = user {
+			// `main` first, the order a move in takes the two in.
+			if admission.spills() {
+				outbox::lock_claim(&mut tx, &LedgerAccountKey::UserClaim(user.id)).await?;
+			}
 			outbox::lock_claim(&mut tx, &LedgerAccountKey::ScopeClaim(user.id, key.scope.clone())).await?;
 			// Under the claim lock, so the usage below counts every hold this client placed on
 			// the compartment, and the mandate row's lock holds a revoke off until this commits.
@@ -176,8 +212,8 @@ impl HoldStore for PgScopeLedger {
 		let mut hold = admission.admit(&facts, &mut TxReads::new(&mut tx)).await?;
 		let held = hold.terms().clone();
 		let created_at: i64 = sqlx::query_scalar(
-			"INSERT INTO scope_holds (id, client_id, scope, user_id, auth_subject, amount, mandate_id, subject_ref, expires_at) \
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9)) RETURNING EXTRACT(EPOCH FROM created_at)::BIGINT",
+			"INSERT INTO scope_holds (id, client_id, scope, user_id, auth_subject, amount, mandate_id, subject_ref, expires_at, spilled, started_by_person) \
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10, $11) RETURNING EXTRACT(EPOCH FROM created_at)::BIGINT",
 		)
 		.bind(hold.id().raw())
 		.bind(held.client.as_str())
@@ -188,6 +224,8 @@ impl HoldStore for PgScopeLedger {
 		.bind(held.mandate_id)
 		.bind(held.subject_ref.as_str())
 		.bind(held.expires_at.map(|at| at as f64))
+		.bind(held.spilled.base_units().to_string())
+		.bind(held.started_by_person)
 		.fetch_one(&mut *tx)
 		.await
 		.map_err(repo_err)?;

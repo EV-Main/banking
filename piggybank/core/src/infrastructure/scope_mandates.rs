@@ -117,7 +117,7 @@ pub(crate) async fn current_for_update(conn: &mut PgConnection, user: UserId, sc
 
 /// [`current_for_update`] without the row lock, for a capture: it already holds a hold row,
 /// which a grant or a revoke takes after the mandate row.
-async fn current(conn: &mut PgConnection, user: UserId, scope: &ScopeId, client: &ClientId) -> Result<Option<Mandate>, DomainError> {
+pub(crate) async fn current(conn: &mut PgConnection, user: UserId, scope: &ScopeId, client: &ClientId) -> Result<Option<Mandate>, DomainError> {
 	sqlx::query_as::<_, MandateRow>(select_mandate!(
 		"WHERE user_id = $1 AND scope = $2 AND client_id = $3 AND revoked_at IS NULL AND replaced_at IS NULL"
 	))
@@ -257,6 +257,7 @@ async fn append_event(conn: &mut PgConnection, mandate: &Mandate, kind: MoneyEve
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![mandate.terms.client.clone()],
 	};
 	money_events::append(conn, &event).await

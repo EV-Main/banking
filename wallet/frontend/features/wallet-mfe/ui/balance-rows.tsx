@@ -2,47 +2,48 @@ import { useLocale, useT } from "@evinvest/i18n/react";
 
 import { ListRow, ListRows } from "@evinvest/uikit";
 
-import { formatUsdt } from "@/shared/lib/money";
+import { formatUsd, toBaseUnits } from "@/shared/lib/money";
 
-import type { WalletBalance } from "../lib/parse";
+import type { ScopeUnit, WalletBalance, WalletCompartment } from "../lib/parse";
+import { inUnits } from "../lib/units";
 
 // Light DOM: a host without a CSS reset would indent the list and push values past the card.
 const UNPADDED = "m-0 list-none p-0";
 
+function Figure({ usd, unit }: { usd: string; unit: ScopeUnit | null }) {
+  const locale = useLocale();
+  return (
+    <span className="flex flex-col items-end">
+      <span className="text-sm font-medium text-ink">{formatUsd(usd, locale)}</span>
+      {unit && <span className="text-xs text-ink-soft">{inUnits(usd, unit, locale)}</span>}
+    </span>
+  );
+}
+
 /**
- * The balance split. The full wallet shows all three terms that sum to the total (a surface
- * that shows the split shows all of them, `shared/contracts`); a scope host shows main and
- * the compartments — the money that host's services can reach once the user moves it in.
+ * The wallets: main, its pending withdrawals while there are any, and the compartments shown.
+ * Together they are the total above them; main is shown in the host's units, since that is
+ * what a transfer into the host's compartment turns it into.
  */
-export function BalanceRows({ balance, scope }: { balance: WalletBalance; scope: string | null }) {
+export function BalanceRows({ balance, compartments, unit }: { balance: WalletBalance; compartments: readonly WalletCompartment[]; unit: ScopeUnit | null }) {
   const t = useT();
   const locale = useLocale();
-  const usdt = (value: string) => <span className="tabular-nums">{formatUsdt(value, locale)}</span>;
-
-  if (scope !== null) {
-    return (
-      <ListRows className={UNPADDED}>
-        <ListRow
-          label={t("walletMfe.main", "Main account")}
-          description={t("walletMfe.mainDesc", "Deposits and withdrawals go through here")}
-          value={usdt(balance.available)}
-        />
-        {/* The BFF serves only the sum across scopes today; the per-scope line waits on
-            a compartments read (ListCompartments) being routed. */}
-        <ListRow
-          label={t("walletMfe.compartments", "In compartments")}
-          description={t("walletMfe.compartmentsDesc", "Across all services; moves to and from main are instant")}
-          value={usdt(balance.inCompartments)}
-        />
-      </ListRows>
-    );
-  }
-
   return (
     <ListRows className={UNPADDED}>
-      <ListRow label={t("walletMfe.available", "Available")} value={usdt(balance.available)} />
-      <ListRow label={t("walletMfe.pendingWithdrawal", "Pending withdrawal")} value={usdt(balance.pendingWithdrawal)} />
-      <ListRow label={t("walletMfe.compartments", "In compartments")} value={usdt(balance.inCompartments)} />
+      <ListRow
+        label={t("walletMfe.mainName", "Main")}
+        description={t("walletMfe.mainDesc", "Deposits and withdrawals go through here")}
+        value={<Figure usd={balance.available} unit={unit} />}
+      />
+      {toBaseUnits(balance.pendingWithdrawal) > 0n && <ListRow label={t("walletMfe.pendingWithdrawal", "Pending withdrawal")} value={<Figure usd={balance.pendingWithdrawal} unit={null} />} />}
+      {compartments.map((c) => (
+        <ListRow
+          key={c.scope}
+          label={c.name}
+          description={toBaseUnits(c.held) > 0n ? t("walletMfe.held", "{amount} on hold by the service", { amount: formatUsd(c.held, locale) }) : undefined}
+          value={<Figure usd={c.total} unit={c.unit} />}
+        />
+      ))}
     </ListRows>
   );
 }

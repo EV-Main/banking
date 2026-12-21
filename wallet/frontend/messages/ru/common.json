@@ -675,10 +675,6 @@
     "en": "Withdraw USDT",
     "t": "Вывести USDT"
   },
-  "wallet.activitySub": {
-    "en": "Deposits and withdrawals — queued, processing, completed",
-    "t": "Пополнения и выводы — в очереди, в обработке, завершённые"
-  },
   "wallet.amountCaps": {
     "en": "AMOUNT",
     "t": "СУММА"
@@ -738,10 +734,6 @@
   "wallet.destinationAddressCaps": {
     "en": "DESTINATION ADDRESS",
     "t": "АДРЕС ПОЛУЧАТЕЛЯ"
-  },
-  "wallet.destinationCaps": {
-    "en": "DESTINATION",
-    "t": "ПОЛУЧАТЕЛЬ"
   },
   "wallet.evmSiblingHazard": {
     "en": "This {network} address is not your {siblings} address — even though both start with 0x. USDT sent on {siblingsOr} will not be credited.",
@@ -803,10 +795,6 @@
     "en": "Only send USDT on the {network} network to this address. Funds sent on any other network will be lost permanently.",
     "t": "Отправляйте на этот адрес только USDT в сети {network}. Средства, отправленные через любую другую сеть, будут потеряны безвозвратно."
   },
-  "wallet.railUsdt": {
-    "en": "{network} · USDT",
-    "t": "{network} · USDT"
-  },
   "wallet.reviewWithdrawal": {
     "en": "Review withdrawal",
     "t": "Проверить вывод"
@@ -814,14 +802,6 @@
   "wallet.selectNetwork": {
     "en": "SELECT NETWORK",
     "t": "ВЫБЕРИТЕ СЕТЬ"
-  },
-  "wallet.statusCaps": {
-    "en": "STATUS",
-    "t": "СТАТУС"
-  },
-  "wallet.txRef": {
-    "en": "tx {ref}",
-    "t": "tx {ref}"
   },
   "wallet.withdrawSub": {
     "en": "Send funds to an external address — one balance, any network",
@@ -1155,10 +1135,6 @@
     "en": "Available: {amount}",
     "t": "Доступно: {amount}"
   },
-  "walletAction.moveDirection": {
-    "en": "Direction",
-    "t": "Направление"
-  },
   "walletAction.moveExceeds": {
     "en": "That is more than is available.",
     "t": "Это больше, чем доступно."
@@ -1167,29 +1143,9 @@
     "en": "The move did not go through. Nothing was moved — you can try again.",
     "t": "Перевод не прошёл. Деньги не перемещены — можно попробовать снова."
   },
-  "walletAction.moveIn": {
-    "en": "Main → {scope}",
-    "t": "Основной → {scope}"
-  },
   "walletAction.moveNoScopes": {
     "en": "There is no balance to move to or from yet.",
     "t": "Пока нет баланса, куда или откуда можно переводить."
-  },
-  "walletAction.moveNow": {
-    "en": "Move",
-    "t": "Перевести"
-  },
-  "walletAction.moveOut": {
-    "en": "{scope} → Main",
-    "t": "{scope} → Основной"
-  },
-  "walletAction.moveScope": {
-    "en": "Balance",
-    "t": "Баланс"
-  },
-  "walletAction.moveTitle": {
-    "en": "Move funds",
-    "t": "Перевести средства"
   },
   "walletAction.opBookFill": {
     "en": "Settle trades with other users",
@@ -1235,18 +1191,6 @@
     "en": "Until you end it",
     "t": "Пока вы не отзовёте"
   },
-  "walletMfe.available": {
-    "en": "Available",
-    "t": "Доступно"
-  },
-  "walletMfe.compartments": {
-    "en": "In compartments",
-    "t": "В отсеках"
-  },
-  "walletMfe.compartmentsDesc": {
-    "en": "Across all services; moves to and from main are instant",
-    "t": "По всем сервисам; переводы в основной счёт и обратно мгновенные"
-  },
   "walletMfe.history": {
     "en": "Recent activity",
     "t": "Последние операции"
@@ -1256,20 +1200,12 @@
     "t": "Операций пока нет"
   },
   "walletMfe.historyEmptyDesc": {
-    "en": "Deposits and withdrawals will show up here.",
-    "t": "Здесь появятся пополнения и выводы."
-  },
-  "walletMfe.main": {
-    "en": "Main account",
-    "t": "Основной счёт"
+    "en": "Deposits, withdrawals and transfers will show up here.",
+    "t": "Здесь появятся пополнения, выводы и переводы."
   },
   "walletMfe.mainDesc": {
     "en": "Deposits and withdrawals go through here",
     "t": "Пополнения и выводы проходят через него"
-  },
-  "walletMfe.move": {
-    "en": "Move funds",
-    "t": "Перевести"
   },
   "walletMfe.payInvoice": {
     "en": "Pay invoice",
@@ -1320,8 +1256,8 @@
     "t": "Не удалось загрузить операции."
   },
   "walletMfe.allActivity": {
-    "en": "See all activity",
-    "t": "Все операции"
+    "en": "View all",
+    "t": "Смотреть все"
   },
   "walletMfe.address": {
     "en": "Address",
@@ -1415,10 +1351,6 @@
     "en": "Review",
     "t": "Проверить"
   },
-  "walletMfe.reviewHint": {
-    "en": "You see the exact terms before anything moves.",
-    "t": "Вы увидите точные условия до того, как что-либо будет переведено."
-  },
   "walletIntent.stepupTitle": {
     "en": "One more check is needed",
     "t": "Нужна ещё одна проверка"
@@ -1490,5 +1422,113 @@
   "walletIntent.stepupFailed": {
     "en": "The confirmation could not load. Try again in a moment.",
     "t": "Не удалось загрузить подтверждение. Попробуйте ещё раз через минуту."
+  },
+  "ops.kind.capture": {
+    "en": "{scope} used held funds",
+    "t": "{scope} использовал удержанные средства"
+  },
+  "ops.kind.charge": {
+    "en": "{scope} charge",
+    "t": "Списание {scope}"
+  },
+  "ops.kind.move": {
+    "en": "Transfer {from} → {to}",
+    "t": "Перевод {from} → {to}"
+  },
+  "ops.kind.spill": {
+    "en": "From Main — {scope} ran short",
+    "t": "С Основного — {scope} не хватило"
+  },
+  "ops.kind.spillReturn": {
+    "en": "Back to Main from {scope}",
+    "t": "Возврат на Основной из {scope}"
+  },
+  "ops.state.pending": {
+    "en": "Pending",
+    "t": "В обработке"
+  },
+  "wallet.activitySubAll": {
+    "en": "Deposits, withdrawals, transfers and service charges",
+    "t": "Пополнения, выводы, переводы и списания сервисов"
+  },
+  "wallet.filter": {
+    "en": "Show",
+    "t": "Показать"
+  },
+  "wallet.filterAll": {
+    "en": "All",
+    "t": "Все"
+  },
+  "wallet.filterCharges": {
+    "en": "Service charges",
+    "t": "Списания сервисов"
+  },
+  "wallet.filterDeposits": {
+    "en": "Deposits",
+    "t": "Пополнения"
+  },
+  "wallet.filterEmpty": {
+    "en": "Nothing of this kind yet.",
+    "t": "Пока ничего такого."
+  },
+  "wallet.filterTransfers": {
+    "en": "Transfers",
+    "t": "Переводы"
+  },
+  "wallet.filterWithdrawals": {
+    "en": "Withdrawals",
+    "t": "Выводы"
+  },
+  "wallet.loadMore": {
+    "en": "Load more",
+    "t": "Показать ещё"
+  },
+  "walletAction.opSpill": {
+    "en": "When this account runs short, take the rest from Main — only for actions you start yourself",
+    "t": "Если на этом счёте не хватает, брать остаток с Основного — только для действий, которые вы запускаете сами"
+  },
+  "walletMfe.amount": {
+    "en": "Amount",
+    "t": "Сумма"
+  },
+  "walletMfe.from": {
+    "en": "From",
+    "t": "Откуда"
+  },
+  "walletMfe.held": {
+    "en": "{amount} on hold by the service",
+    "t": "{amount} удержано сервисом"
+  },
+  "walletMfe.mainName": {
+    "en": "Main",
+    "t": "Основной"
+  },
+  "walletMfe.max": {
+    "en": "Max",
+    "t": "Макс."
+  },
+  "walletMfe.moved": {
+    "en": "Moved {amount} to {to}",
+    "t": "{amount} переведено в {to}"
+  },
+  "walletMfe.stepupWaiting": {
+    "en": "Confirm the transfer in the window that opened.",
+    "t": "Подтвердите перевод в открывшемся окне."
+  },
+  "walletMfe.swap": {
+    "en": "Swap From and To",
+    "t": "Поменять местами"
+  },
+  "walletMfe.to": {
+    "en": "To",
+    "t": "Куда"
+  },
+  "walletMfe.total": {
+    "en": "Total",
+    "t": "Итого"
+  },
+  "walletMfe.transfer": {
+    "en": "Transfer",
+    "t": "Перевести"
   }
 }

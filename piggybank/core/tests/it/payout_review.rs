@@ -3,8 +3,6 @@
 //! Postgres, every query of `infrastructure::payout_review` runs here. No ledger is needed:
 //! the read touches only the control-plane rows.
 
-use crate::common;
-
 use domain::{
 	money::Usdt,
 	scope_operations::{RequestedLine, lines_digest_input},
@@ -13,6 +11,8 @@ use piggybank_core::infrastructure::payout_review::{approval_of, page};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::common;
 
 fn scope() -> String {
 	format!("r_{}", &Uuid::new_v4().simple().to_string()[..12])

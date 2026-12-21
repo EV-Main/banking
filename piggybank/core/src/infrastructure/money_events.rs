@@ -58,6 +58,8 @@ pub struct NewMoneyEvent {
 	pub failure_reason: String,
 	/// An invoice payment's source: `main` or the scope; empty for every other kind.
 	pub paid_from: String,
+	/// What a draw took from `main`, or a release gave back to it; none on every other kind.
+	pub spilled: Option<Usdt>,
 	/// Every client the event is delivered to; banking itself is never one.
 	pub audience: Vec<ClientId>,
 }
@@ -159,8 +161,8 @@ async fn append_checked(conn: &mut PgConnection, event: &NewMoneyEvent) -> Resul
 	let (to_label, to_subject) = split(event.to.as_ref());
 	let position: Option<i64> = sqlx::query_scalar(
 		"INSERT INTO money_events (event_id, scope, kind, ref_id, aggregate_version, auth_subject, amount, from_label, from_subject, to_label, to_subject, \
-		 subject_ref, initiator_client, balances, hold_remaining, counterparty_scope, failure_reason, paid_from) \
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18) \
+		 subject_ref, initiator_client, balances, hold_remaining, counterparty_scope, failure_reason, paid_from, spilled) \
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19) \
 		 ON CONFLICT (event_id) DO NOTHING RETURNING position",
 	)
 	.bind(event.event_id)
@@ -181,6 +183,7 @@ async fn append_checked(conn: &mut PgConnection, event: &NewMoneyEvent) -> Resul
 	.bind(&event.counterparty_scope)
 	.bind(&event.failure_reason)
 	.bind(&event.paid_from)
+	.bind(event.spilled.map(|spilled| spilled.base_units().to_string()))
 	.fetch_optional(&mut *conn)
 	.await
 	.map_err(|e| MoneyEventError::db(format!("money event {}", event.event_id), e))?;
@@ -221,6 +224,7 @@ pub fn account_opened(account: &OwnedAccount) -> NewMoneyEvent {
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![account.owner.clone()],
 	}
 }
@@ -341,6 +345,7 @@ async fn transferred(pool: &PgPool, ledger: &dyn Ledger, event: ScopeLedgerEvent
 			counterparty_scope: counterparty,
 			failure_reason: String::new(),
 			paid_from: String::new(),
+			spilled: None,
 			audience,
 		}
 	};
@@ -409,6 +414,7 @@ async fn paid_out(pool: &PgPool, ledger: &dyn Ledger, event: ScopePayoutEvent) -
 				counterparty_scope: String::new(),
 				failure_reason: String::new(),
 				paid_from: String::new(),
+				spilled: None,
 				audience: audience.clone(),
 			})
 		})
@@ -442,13 +448,17 @@ async fn hold_event(pool: &PgPool, ledger: &dyn Ledger, event: HoldEvent) -> Res
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![placer.clone()],
 	};
 	Ok(match event {
-		HoldEvent::Placed { scope, amount, version, .. } => NewMoneyEvent {
+		HoldEvent::Placed {
+			scope, amount, version, spilled, ..
+		} => NewMoneyEvent {
 			amount: Some(amount),
 			subject_ref: hold_ref,
 			hold_remaining: Some(amount),
+			spilled: Some(spilled),
 			..base(scope, MoneyEventKind::HoldPlaced, version)
 		},
 		HoldEvent::Captured {
@@ -485,6 +495,7 @@ async fn hold_event(pool: &PgPool, ledger: &dyn Ledger, event: HoldEvent) -> Res
 			held,
 			expired,
 			subject_ref,
+			returned,
 			..
 		} => {
 			let kind = if expired { MoneyEventKind::HoldExpired } else { MoneyEventKind::HoldVoided };
@@ -493,6 +504,7 @@ async fn hold_event(pool: &PgPool, ledger: &dyn Ledger, event: HoldEvent) -> Res
 				amount: Some(held),
 				subject_ref: subject_ref.map(|subject| subject.as_str().to_owned()).unwrap_or_default(),
 				hold_remaining: Some(Usdt::ZERO),
+				spilled: Some(returned),
 				// A TTL release is banking's own doing; the hold's client still receives it.
 				initiator_client: if expired { String::new() } else { released.initiator_client.clone() },
 				..released
@@ -522,6 +534,7 @@ pub fn hold_refused(hold_id: Uuid, scope: ScopeId, client: ClientId, auth_subjec
 		counterparty_scope: String::new(),
 		failure_reason: "ledger_refused".to_owned(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![client],
 	}
 }
@@ -556,6 +569,7 @@ pub fn invoice_step(invoice: &Invoice) -> Result<NewMoneyEvent, DomainError> {
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: String::new(),
+		spilled: None,
 		audience: vec![terms.client.clone()],
 	})
 }
@@ -604,6 +618,7 @@ async fn invoice_paid(pool: &PgPool, ledger: &dyn Ledger, event: InvoiceEvent) -
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: from.as_str().to_owned(),
+		spilled: None,
 		audience,
 	}))
 }
@@ -613,7 +628,12 @@ async fn invoice_paid(pool: &PgPool, ledger: &dyn Ledger, event: InvoiceEvent) -
 /// never appears; the client named the user, so `auth_subject` is theirs to know.
 async fn charged(pool: &PgPool, ledger: &dyn Ledger, event: ChargeEvent) -> Result<NewMoneyEvent, MoneyEventError> {
 	let ChargeEvent::Charged {
-		charge_id, scope, to_label, amount, ..
+		charge_id,
+		scope,
+		to_label,
+		amount,
+		spilled,
+		..
 	} = event;
 	let (client, subject_ref, auth_subject): (String, String, String) = sqlx::query_as("SELECT client_id, subject_ref, auth_subject FROM scope_charges WHERE id = $1")
 		.bind(charge_id.raw())
@@ -641,6 +661,7 @@ async fn charged(pool: &PgPool, ledger: &dyn Ledger, event: ChargeEvent) -> Resu
 		counterparty_scope: String::new(),
 		failure_reason: String::new(),
 		paid_from: String::new(),
+		spilled: Some(spilled),
 		audience,
 	})
 }
@@ -697,6 +718,7 @@ fn money_event(row: PgRow) -> Result<MoneyEventRecord, DomainError> {
 		counterparty_scope: get_text("counterparty_scope")?,
 		failure_reason: get_text("failure_reason")?,
 		paid_from: get_text("paid_from")?,
+		spilled: amount_column(&row.try_get::<Option<String>, _>("spilled").map_err(repo_err)?.unwrap_or_default(), "spilled")?,
 		occurred_at: row.try_get("occurred_at").map_err(repo_err)?,
 	})
 }
@@ -707,7 +729,7 @@ impl MoneyEventStore for PgScopeLedger {
 		let scopes: Vec<&str> = scopes.iter().map(ScopeId::as_str).collect();
 		sqlx::query(
 			"SELECT e.position, e.event_id, e.scope, e.kind, e.ref_id, e.aggregate_version, e.auth_subject, e.amount, e.from_label, e.from_subject, e.to_label, \
-			 e.to_subject, e.subject_ref, e.initiator_client, e.balances::text AS balances, e.hold_remaining, e.counterparty_scope, e.failure_reason, e.paid_from, \
+			 e.to_subject, e.subject_ref, e.initiator_client, e.balances::text AS balances, e.hold_remaining, e.counterparty_scope, e.failure_reason, e.paid_from, e.spilled, \
 			 EXTRACT(EPOCH FROM e.occurred_at)::BIGINT AS occurred_at \
 			 FROM money_event_deliveries d JOIN money_events e ON e.position = d.position \
 			 WHERE d.client_id = $1 AND d.position > $2 AND d.scope = ANY($3) ORDER BY d.position LIMIT $4",

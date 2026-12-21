@@ -54,6 +54,9 @@ pub struct ChargeFacts {
 /// compartment's spendable is read inside, through `reads`.
 #[async_trait]
 pub trait ChargeAdmission: Send + Sync {
+	/// Whether the charge may take its shortfall from `main`: the store then locks `main` first.
+	fn spills(&self) -> bool;
+
 	async fn admit(&self, facts: &ChargeFacts, reads: &mut dyn LockedReads) -> Result<ScopeCharge, TransferError>;
 }
 

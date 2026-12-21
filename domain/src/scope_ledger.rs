@@ -80,14 +80,16 @@ impl core::fmt::Display for ClientId {
 	}
 }
 
-/// One client's standing in one scope: the labels it may open there, and whether it may touch
-/// users' compartments (Reserve, Charge, Capture into a user, Payout, RequestPayout).
+/// One client's standing in one scope: the labels it may open there, whether it may touch
+/// users' compartments (Reserve, Charge, Capture into a user, Payout, RequestPayout), and
+/// whether its word is the scope's unit (`PublishUnit`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Grant {
 	pub client: ClientId,
 	pub scope: ScopeId,
 	pub label_prefix: String,
 	pub compartments: bool,
+	pub unit: bool,
 }
 
 impl Grant {
@@ -108,7 +110,8 @@ impl Grants {
 	/// of banking's own accounts), a grant in `main` (banking's alone), an empty or malformed
 	/// prefix (an empty one covers every label, `fee` included), and two prefixes in one scope
 	/// where one starts with the other — either client could then open a label the other's
-	/// prefix also covers, and which of them owns it would depend on who asked first.
+	/// prefix also covers, and which of them owns it would depend on who asked first — and
+	/// two clients publishing one scope's unit.
 	pub fn new(grants: Vec<Grant>) -> Result<Self, DomainError> {
 		for (i, grant) in grants.iter().enumerate() {
 			if grant.client.is_banking() {
@@ -129,6 +132,12 @@ impl Grants {
 				)));
 			}
 			for (j, other) in grants.iter().enumerate().take(i) {
+				if grant.unit && other.unit && other.scope == grant.scope && other.client != grant.client {
+					return Err(DomainError::Validation(format!(
+						"grants #{j} ({}) and #{i} ({}) both publish the unit of scope {}",
+						other.client, grant.client, grant.scope
+					)));
+				}
 				if other.scope == grant.scope && (other.label_prefix.starts_with(&grant.label_prefix) || grant.label_prefix.starts_with(&other.label_prefix)) {
 					return Err(DomainError::Validation(format!(
 						"grants #{j} ({} {:?}) and #{i} ({} {:?}) overlap in scope {}: a label one prefix covers must not be coverable by another",
@@ -170,6 +179,11 @@ impl Grants {
 	pub fn compartments(&self, client: &ClientId, scope: &ScopeId) -> bool {
 		self.in_scope(client, scope).any(|grant| grant.compartments)
 	}
+
+	/// Whether `client` publishes `scope`'s unit.
+	pub fn unit(&self, client: &ClientId, scope: &ScopeId) -> bool {
+		self.in_scope(client, scope).any(|grant| grant.unit)
+	}
 }
 
 /// What a user's mandate lets a client do with their compartment
@@ -179,6 +193,9 @@ pub enum MandateOperation {
 	Reserve,
 	Charge,
 	BookFill,
+	/// A Reserve or Charge the client marks as started by the person may take its shortfall
+	/// from `main`; not a draw of its own.
+	Spill,
 }
 
 /// Which client a TLS client certificate is: the SHA-256 of the certificate's DER bytes,
@@ -263,6 +280,9 @@ pub enum LedgerRefusal {
 	UserFrozen,
 	/// No live mandate of the user covers this for the caller (FAILED_PRECONDITION).
 	MandateRequired,
+	/// A live mandate covers the operation, but this draw would break one of its caps
+	/// (FAILED_PRECONDITION).
+	MandateCap,
 	/// The invoice is paid or expired, or past its expiry (FAILED_PRECONDITION).
 	InvoiceNotOpen,
 	/// The invoice's payment is waiting for the ledger, so it can be neither cancelled nor
@@ -286,6 +306,7 @@ impl LedgerRefusal {
 			Self::HoldNotActive => "hold_not_active",
 			Self::UserFrozen => "user_frozen",
 			Self::MandateRequired => "mandate_required",
+			Self::MandateCap => "mandate_cap",
 			Self::InvoiceNotOpen => "invoice_not_open",
 			Self::InvoiceProcessing => "invoice_processing",
 			Self::FeeRouteUnavailable => "fee_route_unavailable",
@@ -303,6 +324,7 @@ impl LedgerRefusal {
 			| Self::HoldNotActive
 			| Self::UserFrozen
 			| Self::MandateRequired
+			| Self::MandateCap
 			| Self::InvoiceNotOpen
 			| Self::InvoiceProcessing
 			| Self::FeeRouteUnavailable => false,
@@ -774,6 +796,10 @@ pub struct HoldTerms {
 	pub subject_ref: SubjectRef,
 	/// The mandate the hold was placed under, for its whole life.
 	pub mandate_id: uuid::Uuid,
+	/// What the placement took from `main` into the compartment; a release gives back what of
+	/// it was not captured (captures take the compartment's own money first).
+	pub spilled: Usdt,
+	pub started_by_person: bool,
 }
 
 /// Where a hold stands, as stored — what [`Hold::restore`] needs beyond its terms.
@@ -827,6 +853,7 @@ impl Hold {
 			user: hold.terms.user,
 			amount: hold.terms.amount,
 			version: 1,
+			spilled: hold.terms.spilled,
 		});
 		Ok(hold)
 	}
@@ -841,6 +868,9 @@ impl Hold {
 		}
 		if progress.captured > terms.amount {
 			return Err(DomainError::Validation(format!("hold {id} captured more than it held")));
+		}
+		if terms.spilled > terms.amount {
+			return Err(DomainError::Validation(format!("hold {id} spilled more than it holds")));
 		}
 		Ok(Self {
 			id,
@@ -949,8 +979,14 @@ impl Hold {
 		self.progress.state == HoldState::Active && self.release(HoldState::Voided, None)
 	}
 
+	/// What a release now gives back to `main`: the spilled part captures have not reached.
+	pub fn returnable(&self) -> Usdt {
+		self.terms.spilled.min(self.remaining())
+	}
+
 	fn release(&mut self, state: HoldState, subject_ref: Option<SubjectRef>) -> bool {
 		let held = self.remaining();
+		let returned = self.returnable();
 		let version = self.progress.version + 1;
 		self.progress.version = version;
 		self.progress.state = state;
@@ -963,6 +999,7 @@ impl Hold {
 			held,
 			expired: state == HoldState::Expired,
 			subject_ref,
+			returned,
 		});
 		true
 	}
@@ -987,13 +1024,16 @@ impl AggregateRoot for Hold {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HoldEvent {
 	/// Relay: reserve `Dr scope_claim:<scope>:<user> / Cr hold_clearing` for `amount`,
-	/// pending, as the reservation of `version`.
+	/// pending, as the reservation of `version` — linked after posting `spilled` from
+	/// `main` into the compartment when there is any.
 	Placed {
 		hold_id: HoldId,
 		scope: ScopeId,
 		user: UserId,
 		amount: Usdt,
 		version: u64,
+		#[serde(default)] // events recorded before spills carry none
+		spilled: Usdt,
 	},
 	/// Relay, linked: void the reservation of `released` (`held`), post `amount` out of the
 	/// compartment to `to`, and reserve `held - amount` as the reservation of `version`
@@ -1010,7 +1050,8 @@ pub enum HoldEvent {
 		/// The capturing call's own ref.
 		subject_ref: SubjectRef,
 	},
-	/// Relay: void the reservation of `released`, giving `held` back to the user.
+	/// Relay: void the reservation of `released`, giving `held` back to the user, and post
+	/// `returned` of it from the compartment back to `main`, linked.
 	Released {
 		hold_id: HoldId,
 		scope: ScopeId,
@@ -1021,6 +1062,8 @@ pub enum HoldEvent {
 		expired: bool,
 		/// The voiding call's ref; `None` when the TTL released it.
 		subject_ref: Option<SubjectRef>,
+		#[serde(default)] // events recorded before spills carry none
+		returned: Usdt,
 	},
 }
 
@@ -1134,6 +1177,7 @@ mod tests {
 			scope: scope(s),
 			label_prefix: prefix.to_owned(),
 			compartments: false,
+			unit: false,
 		}
 	}
 
@@ -1395,6 +1439,8 @@ mod tests {
 			expires_at,
 			subject_ref: SubjectRef::parse("subscription:4f0c2d1e-0000-4000-8000-0123456789ab").unwrap(),
 			mandate_id: uuid::Uuid::new_v4(),
+			spilled: Usdt::ZERO,
+			started_by_person: false,
 		};
 		Hold::place(HoldId::new(), terms).unwrap()
 	}

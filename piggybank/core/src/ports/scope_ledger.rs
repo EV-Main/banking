@@ -154,6 +154,8 @@ pub struct HoldUser {
 	pub id: UserId,
 	/// Frozen or disabled: no new debit of their compartment.
 	pub blocked: bool,
+	/// The mirrored KYC level: a spill is money into the scope, held to its floor.
+	pub kyc_level: u32,
 }
 
 /// What the control plane says about a new hold, read under the key's lock and the
@@ -178,10 +180,22 @@ pub struct MandateDraw {
 	pub usage: MandateUsage,
 }
 
+/// A user with a client's current mandate from them in a scope and what is drawn on it, on the
+/// database's clock.
+#[derive(Clone, Debug)]
+pub struct MandatedUser {
+	pub user: HoldUser,
+	pub draw: MandateDraw,
+	pub now: i64,
+}
+
 /// Decides a new hold under the store's locks and returns it placed — or refuses. The
 /// compartment's spendable is read inside, through `reads`.
 #[async_trait]
 pub trait HoldAdmission: Send + Sync {
+	/// Whether the hold may take its shortfall from `main`: the store then locks `main` first.
+	fn spills(&self) -> bool;
+
 	async fn admit(&self, facts: &HoldFacts, reads: &mut dyn LockedReads) -> Result<Hold, TransferError>;
 }
 
@@ -241,6 +255,10 @@ pub trait HoldStore: Send + Sync {
 	/// it answers a key already used; otherwise it locks the hold's row — NOT_FOUND when the
 	/// caller did not place it in this scope — and lets `change` apply to it.
 	async fn change_hold(&self, key: RequestKey<'_>, terms: &str, hold_id: Uuid, target: Option<&CaptureTarget>, change: &dyn HoldChange) -> Result<Recorded<RecordedHold>, TransferError>;
+
+	/// `auth_subject` with `client`'s current mandate from them in `scope`; `None` when banking
+	/// has no wallet for them or they granted the client none.
+	async fn mandated_user(&self, client: &ClientId, scope: &ScopeId, auth_subject: &str) -> Result<Option<MandatedUser>, DomainError>;
 }
 
 /// One end of a money movement in an event.
@@ -280,6 +298,8 @@ pub struct MoneyEventRecord {
 	pub failure_reason: String,
 	/// Where an invoice was paid from: `main` or the scope; empty for every other kind.
 	pub paid_from: String,
+	/// What a draw took from `main`, or a release gave back to it; none on every other kind.
+	pub spilled: Option<Usdt>,
 	/// Unix seconds.
 	pub occurred_at: i64,
 }

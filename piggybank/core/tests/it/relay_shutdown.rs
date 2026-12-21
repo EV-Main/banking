@@ -30,9 +30,7 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::common;
-
-use crate::common::ledger_for;
+use crate::{common, common::ledger_for};
 
 struct Harness {
 	pool: PgPool,

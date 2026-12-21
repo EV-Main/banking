@@ -194,6 +194,43 @@ impl From<Compartment> for String {
 	}
 }
 
+/// The currency a scope's service sells in, as its unit-granted client publishes it
+/// (`PublishUnit`). A view only: the money stays USDT, counted as USD.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScopeUnit {
+	name: String,
+	symbol: String,
+	usd_micros: u64,
+}
+
+impl ScopeUnit {
+	pub fn new(name: String, symbol: String, usd_micros: u64) -> Result<Self, DomainError> {
+		if name.trim().is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
+			return Err(DomainError::Validation("unit name must be 1..32 characters of plain text".into()));
+		}
+		if symbol.is_empty() || symbol.len() > 8 || !symbol.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
+			return Err(DomainError::Validation("unit symbol must match [A-Z0-9]{1,8}".into()));
+		}
+		if usd_micros == 0 {
+			return Err(DomainError::Validation("usd_micros must be positive".into()));
+		}
+		Ok(Self { name, symbol, usd_micros })
+	}
+
+	pub fn name(&self) -> &str {
+		&self.name
+	}
+
+	pub fn symbol(&self) -> &str {
+		&self.symbol
+	}
+
+	/// What one unit costs, in millionths of a USD.
+	pub fn usd_micros(&self) -> u64 {
+		self.usd_micros
+	}
+}
+
 /// A scope's lifecycle, as concierge announces it. Credits and reads go on in every state;
 /// what a state stops is new money going IN.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]

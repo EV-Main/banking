@@ -217,6 +217,12 @@ export type BankingV1Compartment = {
      * absent for `main`
      */
     policy?: BankingV1ScopePolicy;
+    /**
+     * unit
+     *
+     * the scope's own currency, when its service published one; absent for `main`
+     */
+    unit?: BankingV1ScopeUnit;
 };
 
 /**
@@ -931,7 +937,7 @@ export type BankingV1MandateList = {
  *
  * What a mandate lets the service do with the caller's compartment.
  */
-export type BankingV1MandateOperation = 'MANDATE_OPERATION_UNSPECIFIED' | 'MANDATE_OPERATION_RESERVE' | 'MANDATE_OPERATION_CHARGE' | 'MANDATE_OPERATION_BOOK_FILL';
+export type BankingV1MandateOperation = 'MANDATE_OPERATION_UNSPECIFIED' | 'MANDATE_OPERATION_RESERVE' | 'MANDATE_OPERATION_CHARGE' | 'MANDATE_OPERATION_BOOK_FILL' | 'MANDATE_OPERATION_SPILL';
 
 /**
  * MandateRequest
@@ -1136,27 +1142,34 @@ export type BankingV1OpenPaymentRequest = {
  * oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat
  * message with a documented discriminator survives the pipeline unambiguously.
  *
- * | field        | deposit | withdrawal |
- * | ------------ | ------- | ---------- |
- * | amount       | ✓       | ✓ (gross)  |
- * | fee          |         | ✓          |
- * | net_amount   |         | ✓          |
- * | network      | ✓       | ✓          |
- * | address      |         | ✓          |
- * | tx_ref       | ✓       | ✓ at settle|
+ * | field        | deposit | withdrawal  | move, spill, spill_return | charge | capture |
+ * | ------------ | ------- | ----------- | ------------------------- | ------ | ------- |
+ * | amount       | ✓       | ✓ (gross)   | ✓                         | ✓      | ✓       |
+ * | fee          |         | ✓           |                           |        |         |
+ * | net_amount   |         | ✓           |                           |        |         |
+ * | network      | ✓       | ✓           |                           |        |         |
+ * | address      |         | ✓           |                           |        |         |
+ * | tx_ref       | ✓       | ✓ at settle |                           |        |         |
+ * | from_scope   |         |             | ✓                         |        |         |
+ * | to_scope     |         |             | ✓                         |        |         |
+ * | memo         |         |             |                           | ✓      |         |
  */
 export type BankingV1Operation = {
     /**
      * id
      *
-     * Unique within the feed: the aggregate UUID for a withdrawal, the on-chain `tx_ref`
-     * for a deposit (which has no surrogate id).
+     * Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the
+     * on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:` and the
+     * draw's id for a spill, `<hold>:<version>` for a capture.
      */
     id?: string;
     /**
      * kind
      *
-     * deposit | withdrawal
+     * deposit | withdrawal | move (the caller's own, between `main` and a compartment) |
+     * spill (what a draw the caller started took from `main` into the compartment) |
+     * spill_return (what a released hold gave back of it) | charge (a scope's service charging
+     * the compartment) | capture (a scope's service taking held money from it).
      */
     kind?: string;
     /**
@@ -1164,7 +1177,7 @@ export type BankingV1Operation = {
      *
      * Lifecycle, per kind. deposit: always `credited` (the row exists only once the
      * watcher has confirmed it). withdrawal: queued | processing | completed | failed |
-     * cancelled.
+     * cancelled. move, spill, charge: pending | posted | failed. spill_return, capture: posted.
      */
     state?: string;
     /**
@@ -1212,11 +1225,26 @@ export type BankingV1Operation = {
     /**
      * scope
      *
-     * The wallet compartment the row belongs to: `main` for every kind this feed carries
-     * (deposits and withdrawals are main's). A client in scope mode keeps only the rows
-     * whose `scope` is its own; compartment moves and scope payouts are not in this feed.
+     * The wallet compartment the row belongs to: `main` for deposits and withdrawals, the
+     * compartment that is not `main` for every other kind. A client in scope mode keeps only
+     * the rows whose `scope` is its own. Scope payouts into the compartment are not in this
+     * feed.
      */
     scope?: string;
+    /**
+     * from_scope
+     */
+    from_scope?: string;
+    /**
+     * to_scope
+     */
+    to_scope?: string;
+    /**
+     * memo
+     *
+     * charge only — the service's words for it, plain text
+     */
+    memo?: string;
 };
 
 /**
@@ -2225,6 +2253,33 @@ export type BankingV1ScopePolicy = {
      * rolling 24 h
      */
     auto_transfer_24h?: string;
+};
+
+/**
+ * ScopeUnit
+ *
+ * The currency a scope's service sells in. A view: the money is USDT, shown as USD, and
+ * `amount / (usd_micros / 1e6)` of the unit beside it.
+ */
+export type BankingV1ScopeUnit = {
+    /**
+     * name
+     *
+     * "SA Tokens"
+     */
+    name?: string;
+    /**
+     * symbol
+     *
+     * "SAT"
+     */
+    symbol?: string;
+    /**
+     * usd_micros
+     *
+     * what one unit costs, in millionths of a USD
+     */
+    usd_micros?: number | string;
 };
 
 /**

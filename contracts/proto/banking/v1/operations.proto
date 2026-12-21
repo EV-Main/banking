@@ -28,22 +28,30 @@ message ListOperationsRequest {
 // oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat
 // message with a documented discriminator survives the pipeline unambiguously.
 //
-// | field        | deposit | withdrawal |
-// | ------------ | ------- | ---------- |
-// | amount       | ✓       | ✓ (gross)  |
-// | fee          |         | ✓          |
-// | net_amount   |         | ✓          |
-// | network      | ✓       | ✓          |
-// | address      |         | ✓          |
-// | tx_ref       | ✓       | ✓ at settle|
+// | field        | deposit | withdrawal  | move, spill, spill_return | charge | capture |
+// | ------------ | ------- | ----------- | ------------------------- | ------ | ------- |
+// | amount       | ✓       | ✓ (gross)   | ✓                         | ✓      | ✓       |
+// | fee          |         | ✓           |                           |        |         |
+// | net_amount   |         | ✓           |                           |        |         |
+// | network      | ✓       | ✓           |                           |        |         |
+// | address      |         | ✓           |                           |        |         |
+// | tx_ref       | ✓       | ✓ at settle |                           |        |         |
+// | from_scope   |         |             | ✓                         |        |         |
+// | to_scope     |         |             | ✓                         |        |         |
+// | memo         |         |             |                           | ✓      |         |
 message Operation {
-  // Unique within the feed: the aggregate UUID for a withdrawal, the on-chain `tx_ref`
-  // for a deposit (which has no surrogate id).
+  // Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the
+  // on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:` and the
+  // draw's id for a spill, `<hold>:<version>` for a capture.
   string id = 1;
-  string kind = 2;  // deposit | withdrawal
+  // deposit | withdrawal | move (the caller's own, between `main` and a compartment) |
+  // spill (what a draw the caller started took from `main` into the compartment) |
+  // spill_return (what a released hold gave back of it) | charge (a scope's service charging
+  // the compartment) | capture (a scope's service taking held money from it).
+  string kind = 2;
   // Lifecycle, per kind. deposit: always `credited` (the row exists only once the
   // watcher has confirmed it). withdrawal: queued | processing | completed | failed |
-  // cancelled.
+  // cancelled. move, spill, charge: pending | posted | failed. spill_return, capture: posted.
   string state = 3;
   int64 created_at = 4;  // unix seconds the hub recorded the operation
 
@@ -56,10 +64,14 @@ message Operation {
   string address = 12;  // withdrawal only — the destination address
   string tx_ref = 13;   // the on-chain reference (empty until settled)
 
-  // The wallet compartment the row belongs to: `main` for every kind this feed carries
-  // (deposits and withdrawals are main's). A client in scope mode keeps only the rows
-  // whose `scope` is its own; compartment moves and scope payouts are not in this feed.
+  // The wallet compartment the row belongs to: `main` for deposits and withdrawals, the
+  // compartment that is not `main` for every other kind. A client in scope mode keeps only
+  // the rows whose `scope` is its own. Scope payouts into the compartment are not in this
+  // feed.
   string scope = 16;
+  string from_scope = 17;
+  string to_scope = 18;
+  string memo = 19;  // charge only — the service's words for it, plain text
 
   // The fund kinds (subscription, redemption, fee) and their fields left banking with
   // v2.21.

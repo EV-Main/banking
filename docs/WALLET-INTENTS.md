@@ -244,6 +244,11 @@ BFF sent, with or without a step-up. A B move is held to the line again at confi
 of two intents created side by side under it, only the first runs (`409 limit_reached`). An
 operation stays counted when the hub then refuses it (the safe side).
 
+An in-page move shows no terms screen: the form the person filled in is their consent, so the
+page creates the intent and confirms it at once when `min_aal` is `null`, or opens the step-up
+straight away when it is set. The terms screen comes back only when it has something new to say
+(terms that changed or ran out, an unclear outcome).
+
 The first-party acts that keep money inside the user's claim or only reduce risk ask for no
 step-up and are not intents: a compartment move, cancelling a withdrawal, revoking a mandate,
 and rejecting a payment (`POST /api/wallet/payments/{id}/reject`).

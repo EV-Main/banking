@@ -1,7 +1,8 @@
 //! Postgres adapter for the [`OperationFeed`] port — the caller's activity timeline.
 //!
 //! One `UNION ALL` over the projections the write side already maintains (`deposits`,
-//! `withdrawals`), ordered and paged in the database. Doing the merge here rather than in
+//! `withdrawals`, `compartment_moves`, `scope_charges`, `scope_holds`, `scope_hold_captures`),
+//! ordered and paged in the database. Doing the merge here rather than in
 //! separate round-trips is the whole point of the port: `LIMIT` applies to the *merged*
 //! stream, so a user with a long deposit history still sees their most recent withdrawal.
 //!
@@ -16,6 +17,7 @@ use async_trait::async_trait;
 use domain::{
 	error::DomainError,
 	money::{Network, TxRef, Usdt},
+	scopes::{Compartment, MoveState, ScopeId},
 	users::UserId,
 	withdrawals::WithdrawalState,
 };
@@ -29,14 +31,36 @@ use crate::ports::operations::{Operation, OperationFeed, OperationPage};
 /// same-second operations tie. `id` breaks a genuine tie deterministically, so paging
 /// never drops or repeats a row.
 const FEED_SQL: &str = "\
-SELECT kind, id, state, EXTRACT(EPOCH FROM ts)::bigint AS created_at, amount, fee, network, address, tx_ref FROM (
+SELECT kind, id, state, EXTRACT(EPOCH FROM ts)::bigint AS created_at, amount, fee, network, address, tx_ref, from_scope, to_scope, memo FROM (
     SELECT 'deposit' AS kind, tx_ref AS id, 'credited' AS state, created_at AS ts,
-           amount, NULL::text AS fee, network, NULL::text AS address, tx_ref
+           amount, NULL::text AS fee, network, NULL::text AS address, tx_ref,
+           NULL::text AS from_scope, NULL::text AS to_scope, NULL::text AS memo
       FROM deposits WHERE party_kind = 'user' AND party_id = $1
     UNION ALL
     SELECT 'withdrawal', id::text, state, created_at,
-           amount, fee, network, address, tx_ref
+           amount, fee, network, address, tx_ref, NULL, NULL, NULL
       FROM withdrawals WHERE user_id = $2
+    UNION ALL
+    SELECT 'move', id::text, state, created_at, amount, NULL, NULL, NULL, NULL, from_scope, to_scope, NULL
+      FROM compartment_moves WHERE user_id = $2
+    UNION ALL
+    SELECT 'charge', id::text, state, created_at, amount, NULL, NULL, NULL, NULL, scope, NULL, memo
+      FROM scope_charges WHERE user_id = $2
+    UNION ALL
+    SELECT 'spill', 'spill:' || id::text, state, created_at, spilled, NULL, NULL, NULL, NULL, 'main', scope, NULL
+      FROM scope_charges WHERE user_id = $2 AND spilled <> '0'
+    UNION ALL
+    SELECT 'spill', 'spill:' || id::text, CASE WHEN ledger_refused_at IS NULL THEN 'posted' ELSE 'failed' END, created_at,
+           spilled, NULL, NULL, NULL, NULL, 'main', scope, NULL
+      FROM scope_holds WHERE user_id = $2 AND spilled <> '0'
+    UNION ALL
+    SELECT 'spill', 'return:' || id::text, 'posted', updated_at,
+           LEAST(spilled::numeric, amount::numeric - captured::numeric)::text, NULL, NULL, NULL, NULL, scope, 'main', NULL
+      FROM scope_holds WHERE user_id = $2 AND spilled <> '0' AND state IN ('voided', 'expired') AND ledger_refused_at IS NULL
+       AND LEAST(spilled::numeric, amount::numeric - captured::numeric) > 0
+    UNION ALL
+    SELECT 'capture', hold_id::text || ':' || version, 'posted', created_at, amount, NULL, NULL, NULL, NULL, scope, NULL, NULL
+      FROM scope_hold_captures WHERE user_id = $2
 ) AS feed
 ORDER BY ts DESC, id
 LIMIT $3";
@@ -54,6 +78,9 @@ type FeedRow = (
 	Option<String>, // network
 	Option<String>, // address
 	Option<String>, // tx_ref
+	Option<String>, // from_scope
+	Option<String>, // to_scope
+	Option<String>, // memo
 );
 
 pub struct PgOperationFeed {
@@ -93,7 +120,8 @@ fn id(raw: &str) -> Result<Uuid, DomainError> {
 }
 
 fn narrow(row: FeedRow) -> Result<Operation, DomainError> {
-	let (kind, row_id, state, created_at, amount_raw, fee_raw, network_raw, address_raw, tx_ref_raw) = row;
+	let (kind, row_id, state, created_at, amount_raw, fee_raw, network_raw, address_raw, tx_ref_raw, from_raw, to_raw, memo) = row;
+	let side = |raw: Option<String>, column: &str| -> Result<Compartment, DomainError> { Compartment::parse(&required(raw, column, &kind)?) };
 	match kind.as_str() {
 		"deposit" => Ok(Operation::Deposit {
 			tx_ref: TxRef::parse(&row_id)?,
@@ -116,6 +144,36 @@ fn narrow(row: FeedRow) -> Result<Operation, DomainError> {
 				created_at,
 			})
 		}
+		"move" => Ok(Operation::Move {
+			id: id(&row_id)?,
+			from: side(from_raw, "from_scope")?,
+			to: side(to_raw, "to_scope")?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "move amount")?,
+			state: MoveState::parse(&state)?,
+			created_at,
+		}),
+		"spill" => Ok(Operation::Spill {
+			id: row_id,
+			from: side(from_raw, "from_scope")?,
+			to: side(to_raw, "to_scope")?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "spill amount")?,
+			state: MoveState::parse(&state)?,
+			created_at,
+		}),
+		"charge" => Ok(Operation::Charge {
+			id: id(&row_id)?,
+			scope: ScopeId::parse(&required(from_raw, "scope", &kind)?)?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "charge amount")?,
+			memo: required(memo, "memo", &kind)?,
+			state: MoveState::parse(&state)?,
+			created_at,
+		}),
+		"capture" => Ok(Operation::Capture {
+			id: row_id,
+			scope: ScopeId::parse(&required(from_raw, "scope", &kind)?)?,
+			amount: amount(&required(amount_raw, "amount", &kind)?, "capture amount")?,
+			created_at,
+		}),
 		other => Err(DomainError::Repository(format!("operation feed: unknown kind {other}"))),
 	}
 }

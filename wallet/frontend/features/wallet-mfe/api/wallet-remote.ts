@@ -7,7 +7,7 @@
 
 import { apiPath } from "@/shared/config/base-path";
 
-import { parseSignedIn, parseWalletBalance, parseWalletHistory, parseWithdrawNetworks, type WalletBalance, type WalletHistory } from "../lib/parse";
+import { parseCompartments, parseSignedIn, parseWalletBalance, parseWalletHistory, parseWithdrawNetworks, type WalletBalance, type WalletCompartment, type WalletHistory } from "../lib/parse";
 
 export type RemoteResult<T> = { ok: true; value: T } | { ok: false; reason: "signed_out" | "unavailable" };
 
@@ -55,6 +55,10 @@ export function fetchBalance(origin: string): Promise<RemoteResult<WalletBalance
 
 export function fetchHistory(origin: string): Promise<RemoteResult<WalletHistory>> {
   return read(origin, `/api/operations?limit=${HISTORY_LIMIT}`, parseWalletHistory);
+}
+
+export function fetchCompartments(origin: string): Promise<RemoteResult<WalletCompartment[]>> {
+  return read(origin, "/api/wallet/compartments", parseCompartments);
 }
 
 export function fetchWithdrawNetworks(origin: string): Promise<RemoteResult<string[]>> {

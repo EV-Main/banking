@@ -39,7 +39,8 @@ const sameTerms = (a: IntentSummary, b: IntentSummary) => JSON.stringify(a) === 
  * One money action, from typed inputs to the BFF's answer. The inputs are kept so an expired
  * or changed intent is re-created for the same request, never re-typed. The countdown renews
  * an intent once by itself; after that the person asks for new terms, so an idle page does
- * not mint intents against the per-user money budget forever. An intent with a `min_aal` is
+ * not mint intents against the per-user money budget forever. A direct submit skips the terms
+ * screen: the intent is confirmed at once, or its step-up opens. An intent with a `min_aal` is
  * confirmed only with a proof from concierge's step-up element, for that intent's hash.
  * `onDone` hears the hub's answer once, when the confirm lands.
  */
@@ -52,6 +53,8 @@ export function useIntentFlow<K extends IntentKind>(client: IntentClient, onDone
   });
   const [flow, setFlow] = useState<IntentFlow<K>>({ phase: "editing", error: null });
   const request = useRef<IntentRequestOf<K> | null>(null);
+  // The person's own create goes on to the confirm (or its step-up) with no terms screen between.
+  const direct = useRef(false);
   // The last inputs, rendered back into the form when the person goes back to change them.
   const [draft, setDraft] = useState<IntentRequestOf<K> | null>(null);
   const busy = useRef(false);
@@ -142,11 +145,13 @@ export function useIntentFlow<K extends IntentKind>(client: IntentClient, onDone
     latest.current = review;
     setFlow(review);
     // The person already confirmed these terms; only the proof is for a new intent.
-    if (late && !review.termsChanged) void prove(review);
+    if ((late || (cause.kind === "person" && direct.current)) && !review.termsChanged) void prove(review);
   }
 
-  const submit = (next: IntentRequestOf<K>) => {
+  /** `direct`: the form the person filled in is their consent, so its terms are not shown again. */
+  const submit = (next: IntentRequestOf<K>, directly: boolean) => {
     request.current = next;
+    direct.current = directly;
     setDraft(next);
     void create({ kind: "person" });
   };
@@ -175,3 +180,22 @@ export function useIntentFlow<K extends IntentKind>(client: IntentClient, onDone
 }
 
 export type IntentFlowControls<K extends IntentKind> = ReturnType<typeof useIntentFlow<K>>;
+
+/**
+ * What a direct submit's form shows: itself, busy while the create, the confirm or its step-up
+ * runs, with the last refusal. Null once the terms screen has something to say instead
+ * (an unclear outcome, terms that ran out or changed) and once it is done.
+ */
+export function directForm<K extends IntentKind>(controls: IntentFlowControls<K>): { busy: boolean; error: IntentError | null } | null {
+  const { flow } = controls;
+  switch (flow.phase) {
+    case "editing":
+      return { busy: false, error: flow.error };
+    case "creating":
+      return { busy: true, error: null };
+    case "review":
+      return flow.termsChanged ? null : { busy: flow.confirming || controls.stepping, error: flow.error };
+    default:
+      return null;
+  }
+}

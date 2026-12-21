@@ -20,6 +20,7 @@ use std::sync::{
 	atomic::{AtomicUsize, Ordering},
 };
 
+use common::pool;
 use domain::{
 	money::{Network, TxRef, Usdt},
 	users::UserId,
@@ -40,7 +41,6 @@ use sqlx::PgPool;
 use tonic::transport::{Endpoint, Server};
 
 use crate::common;
-use common::pool;
 
 const NETWORK: Network = Network::Bep20;
 /// The address the fake signer provisions, and the one the gate must clear before anything is

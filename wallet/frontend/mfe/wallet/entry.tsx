@@ -81,7 +81,7 @@ function focusedElement(): HTMLElement | null {
   return active instanceof HTMLElement ? active : null;
 }
 
-function inPageForm(open: OpenAction, finish: (closed: ClosedAction) => void, fallback: () => void) {
+function inPageForm(open: OpenAction, finish: (closed: ClosedAction) => void, fallback: () => void, done: () => void) {
   return (
     <InPageAction
       key={`${open.action}:${open.invoice ?? ""}:${open.request ?? ""}`}
@@ -93,6 +93,7 @@ function inPageForm(open: OpenAction, finish: (closed: ClosedAction) => void, fa
       request={open.request}
       onClose={finish}
       onFallback={fallback}
+      onDone={done}
     />
   );
 }
@@ -103,6 +104,8 @@ abstract class WalletElementBase extends HTMLElement {
   #root?: Root;
   #styled = false;
   #open: OpenAction | null = null;
+  // Bumped when an in-page act ran, so the panel reads its figures again.
+  protected revision = 0;
   // Null until the BFF answers. A click before that is an offer: `act` never waits, because a
   // host opens its popup inside the click and a popup opened after an await is blocked.
   #kinds: IntentKind[] | null = null;
@@ -196,7 +199,16 @@ abstract class WalletElementBase extends HTMLElement {
     this.#root?.render(
       <I18nProvider locale={locale} messages={__WALLET_MESSAGES__[locale] ?? {}}>
         {this.view()}
-        {open && inPageForm(open, (closed) => this.#finish(open, closed), () => this.#fallback(open))}
+        {open &&
+          inPageForm(
+            open,
+            (closed) => this.#finish(open, closed),
+            () => this.#fallback(open),
+            () => {
+              this.revision++;
+              this.#render();
+            },
+          )}
       </I18nProvider>,
     );
   }
@@ -204,7 +216,7 @@ abstract class WalletElementBase extends HTMLElement {
 
 class WalletElement extends WalletElementBase {
   protected view() {
-    return <WalletPanel origin={ORIGIN} scope={this.scope()} onAction={(action) => this.act(action)} />;
+    return <WalletPanel origin={ORIGIN} scope={this.scope()} onAction={(action) => this.act(action)} revision={this.revision} />;
   }
 }
 

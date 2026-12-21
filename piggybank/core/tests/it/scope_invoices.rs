@@ -70,6 +70,7 @@ async fn issuer(h: &Harness) -> (ClientId, ScopeId, Grants) {
 		scope: scope.clone(),
 		label_prefix: "sales:".into(),
 		compartments: false,
+		unit: false,
 	}])
 	.unwrap();
 	ledger_app::open_account(&ledger_ports(h, &grants), &client, &scope, &label("sales:main"), &key()).await.unwrap();
@@ -428,12 +429,14 @@ async fn another_clients_or_another_payers_invoice_is_not_found() {
 			scope: scope.clone(),
 			label_prefix: "other:".into(),
 			compartments: false,
+			unit: false,
 		},
 		Grant {
 			client: neighbour.clone(),
 			scope: elsewhere.clone(),
 			label_prefix: "other:".into(),
 			compartments: false,
+			unit: false,
 		},
 	])
 	.unwrap();

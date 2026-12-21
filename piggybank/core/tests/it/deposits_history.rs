@@ -8,6 +8,7 @@
 //! round-tripping through `Usdt`; an idempotent duplicate `record` does not duplicate
 //! the listing.
 
+use common::pool;
 use domain::{
 	money::{Network, TxRef, Usdt},
 	users::UserId,
@@ -16,7 +17,6 @@ use piggybank_core::{infrastructure::deposits::PgDeposits, ports::Deposits};
 use uuid::Uuid;
 
 use crate::common;
-use common::pool;
 
 fn usdt(decimal: &str) -> Usdt {
 	Usdt::parse_decimal(decimal).unwrap()

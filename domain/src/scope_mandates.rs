@@ -17,7 +17,7 @@ use crate::{
 
 impl MandateOperation {
 	/// Every operation, in wire order.
-	pub const ALL: [Self; 3] = [Self::Reserve, Self::Charge, Self::BookFill];
+	pub const ALL: [Self; 4] = [Self::Reserve, Self::Charge, Self::BookFill, Self::Spill];
 
 	/// The stored name. FROZEN: rows and their CHECK constraint carry it.
 	pub const fn as_str(self) -> &'static str {
@@ -25,6 +25,7 @@ impl MandateOperation {
 			Self::Reserve => "reserve",
 			Self::Charge => "charge",
 			Self::BookFill => "book_fill",
+			Self::Spill => "spill",
 		}
 	}
 
@@ -33,6 +34,7 @@ impl MandateOperation {
 			"reserve" => Ok(Self::Reserve),
 			"charge" => Ok(Self::Charge),
 			"book_fill" => Ok(Self::BookFill),
+			"spill" => Ok(Self::Spill),
 			other => Err(DomainError::Validation(format!("unknown mandate operation: {other}"))),
 		}
 	}
@@ -98,6 +100,9 @@ fn check_terms(scope: &ScopeId, caps: &MandateCaps, operations: &[MandateOperati
 		(true, Some(cap)) if cap.is_zero() => return Err(DomainError::Validation("cap_book_fill_24h must be positive".into())),
 		(false, Some(_)) => return Err(DomainError::Validation("cap_book_fill_24h is set only with BOOK_FILL".into())),
 		(true, Some(_)) | (false, None) => {}
+	}
+	if ordered.contains(&MandateOperation::Spill) && !ordered.iter().any(|op| matches!(op, MandateOperation::Reserve | MandateOperation::Charge)) {
+		return Err(DomainError::Validation("SPILL goes with RESERVE or CHARGE".into()));
 	}
 	Ok(ordered)
 }
@@ -247,12 +252,15 @@ impl Mandate {
 		self.revoked_at.is_none() && self.replaced_at.is_none() && self.terms.expires_at.is_none_or(|at| at > now)
 	}
 
-	/// Whether `amount` may be drawn now by `operation` (a hold or a charge). Every refusal is
-	/// `mandate_required`: the wire does not tell a client which cap it hit, so it cannot map
-	/// the user's limits by probing.
+	/// Whether `amount` may be drawn now by `operation` (a hold or a charge): `mandate_required`
+	/// when the mandate does not cover the operation, `mandate_cap` when a cap would break. The
+	/// client reads the caps and what is used of them anyway (`GetUserBalance`).
 	pub fn admit_draw(&self, operation: MandateOperation, amount: Usdt, usage: MandateUsage, now: i64) -> Result<(), LedgerRefusal> {
-		let refuse = Err(LedgerRefusal::MandateRequired);
-		if operation == MandateOperation::BookFill || !self.is_live(now) || !self.terms.lists(operation) || amount > self.terms.caps.per_op {
+		if matches!(operation, MandateOperation::BookFill | MandateOperation::Spill) || !self.is_live(now) || !self.terms.lists(operation) {
+			return Err(LedgerRefusal::MandateRequired);
+		}
+		let refuse = Err(LedgerRefusal::MandateCap);
+		if amount > self.terms.caps.per_op {
 			return refuse;
 		}
 		if usage.drawn_24h.checked_add(amount).is_none_or(|drawn| drawn > self.terms.caps.per_24h) {
@@ -284,7 +292,7 @@ impl Mandate {
 			return refuse;
 		};
 		if usage.book_filled_24h.checked_add(amount).is_none_or(|filled| filled > placed.min(now_cap)) {
-			return refuse;
+			return Err(LedgerRefusal::MandateCap);
 		}
 		Ok(())
 	}
@@ -358,7 +366,7 @@ mod tests {
 		}
 		let main = MandateTerms::new(UserId::new(), ScopeId::main(), ClientId::parse("invest").unwrap(), caps("1", "1", "1", None), &[Reserve], None);
 		assert!(main.is_err());
-		let ordered = terms(caps("1", "1", "1", Some("1")), &[BookFill, Charge, Reserve], Some(10)).unwrap();
+		let ordered = terms(caps("1", "1", "1", Some("1")), &[Spill, BookFill, Charge, Reserve], Some(10)).unwrap();
 		assert_eq!(ordered.operations, MandateOperation::ALL, "stored in one order, so a repeat compares equal");
 		assert!(ordered.check_expiry(10).is_err() && ordered.check_expiry(9).is_ok());
 	}
@@ -368,9 +376,9 @@ mod tests {
 		use MandateOperation::*;
 		let m = mandate(caps("10", "25", "15", None), &[Reserve, Charge], None);
 		assert_eq!(m.admit_draw(Reserve, usdt("10"), usage("15", "5", "0"), 0), Ok(()));
-		assert_eq!(m.admit_draw(Reserve, usdt("10.1"), MandateUsage::default(), 0), Err(LedgerRefusal::MandateRequired), "per op");
-		assert_eq!(m.admit_draw(Reserve, usdt("10"), usage("15.1", "0", "0"), 0), Err(LedgerRefusal::MandateRequired), "24 h");
-		assert_eq!(m.admit_draw(Reserve, usdt("10"), usage("0", "5.1", "0"), 0), Err(LedgerRefusal::MandateRequired), "outstanding");
+		assert_eq!(m.admit_draw(Reserve, usdt("10.1"), MandateUsage::default(), 0), Err(LedgerRefusal::MandateCap), "per op");
+		assert_eq!(m.admit_draw(Reserve, usdt("10"), usage("15.1", "0", "0"), 0), Err(LedgerRefusal::MandateCap), "24 h");
+		assert_eq!(m.admit_draw(Reserve, usdt("10"), usage("0", "5.1", "0"), 0), Err(LedgerRefusal::MandateCap), "outstanding");
 		assert_eq!(m.admit_draw(Charge, usdt("10"), usage("0", "15", "0"), 0), Ok(()), "a charge holds nothing");
 		assert_eq!(m.admit_draw(BookFill, usdt("1"), MandateUsage::default(), 0), Err(LedgerRefusal::MandateRequired));
 		let reserve_only = mandate(caps("10", "25", "15", None), &[Reserve], None);
@@ -404,7 +412,7 @@ mod tests {
 		use MandateOperation::*;
 		let m = mandate(caps("5", "5", "5", Some("3")), &[Reserve, BookFill], None);
 		assert_eq!(m.admit_book_fill(Some(&m), usdt("1"), usage("0", "0", "2"), 0), Ok(()));
-		assert_eq!(m.admit_book_fill(Some(&m), usdt("1.1"), usage("0", "0", "2"), 0), Err(LedgerRefusal::MandateRequired));
+		assert_eq!(m.admit_book_fill(Some(&m), usdt("1.1"), usage("0", "0", "2"), 0), Err(LedgerRefusal::MandateCap));
 		assert_eq!(
 			m.admit_book_fill(None, usdt("1"), MandateUsage::default(), 0),
 			Err(LedgerRefusal::MandateRequired),
@@ -415,7 +423,7 @@ mod tests {
 		assert_eq!(replaced.admit_book_fill(Some(&lower), usdt("2"), MandateUsage::default(), 0), Ok(()));
 		assert_eq!(
 			replaced.admit_book_fill(Some(&lower), usdt("2.1"), MandateUsage::default(), 0),
-			Err(LedgerRefusal::MandateRequired),
+			Err(LedgerRefusal::MandateCap),
 			"a lower cap granted since binds the standing hold"
 		);
 		let dropped = mandate(caps("5", "5", "5", None), &[Reserve], None);

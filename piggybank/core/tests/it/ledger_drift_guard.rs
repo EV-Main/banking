@@ -12,13 +12,13 @@
 
 use std::sync::Arc;
 
+use common::pool;
 use domain::{balance::LedgerAccountKey, users::UserId};
 use piggybank_core::ports::ledger::{Ledger, LedgerError};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::common;
-use common::pool;
 
 /// A TB client init that does not require a live replica (no handshake until first
 /// call); the drift guard returns before any TB call, so this is never exercised.

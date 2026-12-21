@@ -246,6 +246,15 @@ message Compartment {
   string held = 4;            // held by the scope's services (resting orders, pending subscriptions)
   string total = 5;
   ScopePolicy policy = 6;     // absent for `main`
+  ScopeUnit unit = 7;         // the scope's own currency, when its service published one; absent for `main`
+}
+
+// The currency a scope's service sells in. A view: the money is USDT, shown as USD, and
+// `amount / (usd_micros / 1e6)` of the unit beside it.
+message ScopeUnit {
+  string name = 1;         // "SA Tokens"
+  string symbol = 2;       // "SAT"
+  uint64 usd_micros = 3;   // what one unit costs, in millionths of a USD
 }
 
 message CompartmentList {
@@ -304,6 +313,9 @@ enum MandateOperation {
   MANDATE_OPERATION_CHARGE = 2;
   // Settle a held amount into ANOTHER user's compartment — the cash leg of a book trade.
   MANDATE_OPERATION_BOOK_FILL = 3;
+  // When the compartment runs short, take the rest from `main` — only for a draw the service
+  // says the caller started themselves; anything else spends the compartment alone.
+  MANDATE_OPERATION_SPILL = 4;
 }
 
 // The caps are decimal USDT. What counts against them is the client's draws on the caller's

@@ -51,6 +51,7 @@ fn grant(client: &ClientId, scope: &ScopeId, prefix: &str) -> Grant {
 		scope: scope.clone(),
 		label_prefix: prefix.to_owned(),
 		compartments: false,
+		unit: false,
 	}
 }
 

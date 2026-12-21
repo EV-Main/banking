@@ -345,10 +345,13 @@ mod tests {
 		static ENV_GUARD: Mutex<()> = Mutex::new(());
 		let _guard = ENV_GUARD.lock().unwrap_or_else(|p| p.into_inner());
 		let prior = env::var("AUTH_ISSUER").ok();
+		// SAFETY: ENV_GUARD serializes every test of this binary that touches the environment.
 		unsafe { env::set_var("AUTH_ISSUER", "https://auth.concierge.ev") };
 		let result = AuthConfig::from_env();
 		match prior {
+			// SAFETY: as above, under ENV_GUARD.
 			Some(v) => unsafe { env::set_var("AUTH_ISSUER", v) },
+			// SAFETY: as above, under ENV_GUARD.
 			None => unsafe { env::remove_var("AUTH_ISSUER") },
 		}
 		assert!(result.is_err(), "from_env must reject a concierge issuer for the banking plane");

@@ -65,7 +65,7 @@ async fn user_pending(conn: &mut PgConnection, user: UserId, compartment: &Compa
 	let moves = compartments::pending_out(&mut *conn, user, compartment).await?;
 	let payments = scope_invoices::pending_payments(&mut *conn, user, compartment).await?;
 	let charges = match compartment {
-		Compartment::Main => domain::money::Usdt::ZERO,
+		Compartment::Main => scope_charges::pending_spills(&mut *conn, user).await?,
 		Compartment::Scope(scope) => scope_charges::pending_charges(&mut *conn, user, scope).await?,
 	};
 	moves

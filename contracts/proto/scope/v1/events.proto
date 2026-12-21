@@ -93,14 +93,15 @@ message MoneyEvent {
     KIND_COMPARTMENT_IN = 2;
     // A user moved money from their compartment in this scope back to `main`.
     KIND_COMPARTMENT_OUT = 3;
-    // `ref_id` = hold id; `auth_subject`, `amount`, `hold_remaining`.
+    // `ref_id` = hold id; `auth_subject`, `amount`, `hold_remaining`, `spilled`.
     KIND_HOLD_PLACED = 4;
     // `ref_id` = hold id; `amount` = this capture; `to` = where it went.
     KIND_HOLD_CAPTURED = 5;
-    // `ref_id` = hold id; `amount` = what was released.
+    // `ref_id` = hold id; `amount` = what was released; `spilled` = what of it went back to
+    // `main`.
     KIND_HOLD_VOIDED = 6;
     KIND_HOLD_EXPIRED = 7;
-    // `ref_id` = charge id; `auth_subject`, `amount`, `to`.
+    // `ref_id` = charge id; `auth_subject`, `amount`, `to`, `spilled`.
     KIND_CHARGED = 8;
     // One event PER LINE of a payout: `ref_id` = payout id, `from`, `auth_subject`,
     // `amount` = the line. The lines of one payout share `ref_id`.
@@ -156,4 +157,8 @@ message MoneyEvent {
   // The other scope of a cross-scope movement; empty otherwise.
   string counterparty_scope = 17;
   string failure_reason = 18;
+  // SPILL (`ledger.proto`), decimal USDT: on HOLD_PLACED and CHARGED what the draw took from
+  // the user's `main` first; on HOLD_VOIDED and HOLD_EXPIRED what the release gave back to it.
+  // Empty on every other kind.
+  string spilled = 19;
 }

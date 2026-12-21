@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseWalletBalance, parseWalletHistory, parseWithdrawNetworks } from "./parse.ts";
+import { parseCompartments, parseWalletBalance, parseWalletHistory, parseWithdrawNetworks } from "./parse.ts";
 
 test("balance fields that are not wire decimals read as zero", () => {
   const balance = parseWalletBalance({
@@ -80,4 +80,35 @@ test("withdraw networks are deduplicated and bad ids dropped, in the hub's order
 test("a body without a withdrawable list has no withdraw networks", () => {
   assert.deepEqual(parseWithdrawNetworks({ withdrawable: "tron" }), []);
   assert.deepEqual(parseWithdrawNetworks(null), []);
+});
+
+test("a compartment's unit is kept only with a symbol and a positive whole price", () => {
+  const units = parseCompartments({
+    compartments: [
+      { scope: "main", available: "1", unit: null },
+      { scope: "sa", display_name: "SA", total: "48", unit: { name: "SA Tokens", symbol: "SAT", usd_micros: "100000" } },
+      { scope: "a", unit: { symbol: "A", usd_micros: 0 } },
+      { scope: "b", unit: { symbol: "", usd_micros: "5" } },
+      { scope: "c", unit: { symbol: "C", usd_micros: "1.5" } },
+      { scope: "bad scope", total: "9" },
+    ],
+  }).map((c) => [c.scope, c.name, c.unit]);
+  assert.deepEqual(units, [
+    ["main", "main", null],
+    ["sa", "SA", { name: "SA Tokens", symbol: "SAT", usdMicros: 100000 }],
+    ["a", "a", null],
+    ["b", "b", null],
+    ["c", "c", null],
+  ]);
+});
+
+test("the compartment rows' ends and memo read as empty when absent or malformed", () => {
+  const [move, charge] = parseWalletHistory({
+    operations: [
+      { id: "m", kind: "move", scope: "sa", from_scope: "main", to_scope: "sa" },
+      { id: "c", kind: "charge", scope: "sa", from_scope: 3, memo: "Lead #4" },
+    ],
+  }).operations;
+  assert.deepEqual([move?.fromScope, move?.toScope, move?.memo], ["main", "sa", ""]);
+  assert.deepEqual([charge?.scope, charge?.fromScope, charge?.memo], ["sa", "", "Lead #4"]);
 });

@@ -62,6 +62,7 @@ fn grant(client: &ClientId, scope: &ScopeId, prefix: &str, compartments: bool) -
 		scope: scope.clone(),
 		label_prefix: prefix.to_owned(),
 		compartments,
+		unit: false,
 	}
 }
 
@@ -134,6 +135,7 @@ fn reserve_request(scope: &ScopeId, auth_subject: &str, amount: &str) -> Reserve
 		ttl_seconds: 0,
 		subject_ref: subject_ref(),
 		idempotency_key: key(),
+		started_by_person: false,
 	}
 }
 
@@ -244,7 +246,7 @@ async fn caps_hold_under_a_race_and_over_a_rolling_day() {
 	grant_mandate(&h, &grants, user, grant_request(&client, &scope, "3", "100", "6")).await;
 	assert_eq!(
 		refusal(ledger_app::reserve(&p, &client, reserve_request(&scope, &subject, "3.000000000000000001")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"past cap_per_op"
 	);
 	// Four holds at once against room for two: the compartment's lock and the mandate's row
@@ -259,7 +261,7 @@ async fn caps_hold_under_a_race_and_over_a_rolling_day() {
 	let placed: Vec<&RecordedHold> = results.iter().filter_map(|result| result.as_ref().ok()).collect();
 	assert_eq!(placed.len(), 2, "cap_outstanding 6 admits two holds of 3: {results:?}");
 	for result in results.iter().filter(|result| result.is_err()) {
-		assert!(matches!(result, Err(TransferError::Refused(LedgerRefusal::MandateRequired))), "{result:?}");
+		assert!(matches!(result, Err(TransferError::Refused(LedgerRefusal::MandateCap))), "{result:?}");
 	}
 	// Captured money no longer stands: room for a third.
 	ledger_app::capture(&p, &client, capture_request(&scope, placed[0], CaptureTarget::Account(label("alloc:x")), None))
@@ -296,10 +298,7 @@ async fn caps_hold_under_a_race_and_over_a_rolling_day() {
 	ledger_app::reserve(&q, &other, reserve_request(&scope, &subject, "3"))
 		.await
 		.expect("a released hold no longer counts against the day");
-	assert_eq!(
-		refusal(ledger_app::reserve(&q, &other, reserve_request(&scope, &subject, "3")).await),
-		LedgerRefusal::MandateRequired
-	);
+	assert_eq!(refusal(ledger_app::reserve(&q, &other, reserve_request(&scope, &subject, "3")).await), LedgerRefusal::MandateCap);
 	// A day later the window has room again, but a hold without TTL still stands against
 	// cap_outstanding: two of 3 standing, one more of 3 fits 9, a fourth does not.
 	sqlx::query("UPDATE scope_holds SET created_at = created_at - interval '25 hours' WHERE client_id = $1")
@@ -310,7 +309,7 @@ async fn caps_hold_under_a_race_and_over_a_rolling_day() {
 	ledger_app::reserve(&q, &other, reserve_request(&scope, &subject, "3")).await.unwrap();
 	assert_eq!(
 		refusal(ledger_app::reserve(&q, &other, reserve_request(&scope, &subject, "3")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"what stands is capped whatever its age"
 	);
 	let listed = mandates_app::list(&mandate_ports(&h, &both), user).await.unwrap();
@@ -466,7 +465,7 @@ async fn a_book_fill_is_capped_by_the_holds_mandate_over_a_day() {
 		.unwrap();
 	assert_eq!(
 		refusal(ledger_app::capture(&p, &client, capture_request(&scope, &hold, CaptureTarget::User(seller.clone()), Some("1"))).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"1.5 + 1 is past the day's BOOK_FILL cap of 2"
 	);
 	ledger_app::capture(&p, &client, capture_request(&scope, &hold, CaptureTarget::Account(label("alloc:x")), Some("1")))
@@ -496,7 +495,7 @@ async fn a_book_fill_is_capped_by_the_holds_mandate_over_a_day() {
 	.await;
 	assert_eq!(
 		refusal(ledger_app::capture(&p, &client, capture_request(&scope, &hold, CaptureTarget::User(seller.clone()), Some("0.2"))).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"0.5 + 0.2 is past the new cap of 0.6, though the hold's own allows 2"
 	);
 	ledger_app::capture(&p, &client, capture_request(&scope, &hold, CaptureTarget::User(seller.clone()), Some("0.1")))
@@ -612,7 +611,7 @@ async fn the_day_counts_captures_of_older_holds() {
 	ledger_app::reserve(&p, &client, reserve_request(&scope, &subject, "2")).await.unwrap();
 	assert_eq!(
 		refusal(ledger_app::reserve(&p, &client, reserve_request(&scope, &subject, "1")).await),
-		LedgerRefusal::MandateRequired,
+		LedgerRefusal::MandateCap,
 		"4 captured today + 2 held today fill the day's 6"
 	);
 	sqlx::query("UPDATE scope_hold_captures SET created_at = created_at - interval '25 hours' WHERE hold_id = $1")

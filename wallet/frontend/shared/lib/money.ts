@@ -82,6 +82,13 @@ export function formatUsdt(value: string | number | undefined, locale: Locale = 
   return numberFormat(locale, "usdt", { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(n);
 }
 
+/** The same figure as USD — the ledger's USDT is shown as dollars: "$1,234.50". */
+export function formatUsd(value: string | number | undefined, locale: Locale = DEFAULT_MONEY_LOCALE): string {
+  const n = typeof value === "number" ? value : Number(value ?? "0");
+  if (!Number.isFinite(n)) return typeof value === "string" ? value : "0";
+  return numberFormat(locale, "usd", { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(n);
+}
+
 // A decimal amount as the wire carries it. No sign, no exponent, no grouping, no bare
 // point — the hub parses this with the same strictness, so admitting less here only moves
 // the refusal. Stricter than `toBaseUnits`, which tolerates `.5` for display math.

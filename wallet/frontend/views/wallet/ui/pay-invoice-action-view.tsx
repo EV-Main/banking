@@ -114,7 +114,7 @@ function PayInvoice({ invoiceId, onPaid }: { invoiceId: string | null; onPaid: (
   const pay = () => {
     setReopened(false);
     setGaveUp(false);
-    controls.submit({ kind: "pay", params: { invoice_id: invoiceId, pay_from: chosen } });
+    controls.submit({ kind: "pay", params: { invoice_id: invoiceId, pay_from: chosen } }, false);
   };
 
   return (

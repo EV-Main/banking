@@ -27,7 +27,7 @@ export interface IntentResults {
   approve_payment: PaymentConfirmation;
 }
 
-export type MandateOperation = "reserve" | "charge" | "book_fill";
+export type MandateOperation = "reserve" | "charge" | "book_fill" | "spill";
 
 export interface MandateCaps {
   clientName: string;
@@ -144,7 +144,7 @@ const INPUT_FIELDS: Readonly<Record<string, InputField>> = {
   "invalid id": "id",
 };
 const OPERATION_PREFIX = "MANDATE_OPERATION_";
-const OPERATIONS: readonly string[] = ["reserve", "charge", "book_fill"] satisfies MandateOperation[];
+const OPERATIONS: readonly string[] = ["reserve", "charge", "book_fill", "spill"] satisfies MandateOperation[];
 
 function field(source: unknown, key: string): unknown {
   return typeof source === "object" && source !== null ? Reflect.get(source, key) : undefined;

@@ -1,6 +1,6 @@
 import { useT } from "@evinvest/i18n/react";
 
-import type { FormEvent } from "react";
+import { useEffect, type FormEvent } from "react";
 
 import { Alert, AlertDescription, Button } from "@evinvest/uikit";
 
@@ -10,10 +10,16 @@ import { FormActions, type ActionFormProps } from "./form-parts";
 
 /**
  * Granting a mandate a service asked for. Nothing is typed: the caps, the service and the
- * expiry are the stored request's, and the BFF shows them in its terms.
+ * expiry are the stored request's, which only the BFF's terms show here — so the form asks for
+ * them as it opens, and the terms carry the one Allow. Back from them, or a refusal, lands here.
  */
-export function MandateForm({ request, busy, error, onSubmit, onCancel }: ActionFormProps & { request: string | null }) {
+export function MandateForm({ request, draft, busy, error, onSubmit, onCancel }: ActionFormProps & { request: string | null }) {
   const t = useT();
+  const opened = draft === null;
+
+  useEffect(() => {
+    if (opened && request !== null) onSubmit({ kind: "mandate", params: { request_id: request } });
+  }, [opened, request, onSubmit]);
 
   if (request === null) {
     return (

@@ -4611,6 +4611,11 @@
             "title": "policy",
             "description": "absent for `main`",
             "$ref": "#/components/schemas/banking.v1.ScopePolicy"
+          },
+          "unit": {
+            "title": "unit",
+            "description": "the scope's own currency, when its service published one; absent for `main`",
+            "$ref": "#/components/schemas/banking.v1.ScopeUnit"
           }
         },
         "title": "Compartment",
@@ -5323,7 +5328,8 @@
           "MANDATE_OPERATION_UNSPECIFIED",
           "MANDATE_OPERATION_RESERVE",
           "MANDATE_OPERATION_CHARGE",
-          "MANDATE_OPERATION_BOOK_FILL"
+          "MANDATE_OPERATION_BOOK_FILL",
+          "MANDATE_OPERATION_SPILL"
         ],
         "description": "What a mandate lets the service do with the caller's compartment."
       },
@@ -5522,17 +5528,17 @@
           "id": {
             "type": "string",
             "title": "id",
-            "description": "Unique within the feed: the aggregate UUID for a withdrawal, the on-chain `tx_ref`\n for a deposit (which has no surrogate id)."
+            "description": "Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the\n on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:` and the\n draw's id for a spill, `\u003chold\u003e:\u003cversion\u003e` for a capture."
           },
           "kind": {
             "type": "string",
             "title": "kind",
-            "description": "deposit | withdrawal"
+            "description": "deposit | withdrawal | move (the caller's own, between `main` and a compartment) |\n spill (what a draw the caller started took from `main` into the compartment) |\n spill_return (what a released hold gave back of it) | charge (a scope's service charging\n the compartment) | capture (a scope's service taking held money from it)."
           },
           "state": {
             "type": "string",
             "title": "state",
-            "description": "Lifecycle, per kind. deposit: always `credited` (the row exists only once the\n watcher has confirmed it). withdrawal: queued | processing | completed | failed |\n cancelled."
+            "description": "Lifecycle, per kind. deposit: always `credited` (the row exists only once the\n watcher has confirmed it). withdrawal: queued | processing | completed | failed |\n cancelled. move, spill, charge: pending | posted | failed. spill_return, capture: posted."
           },
           "created_at": {
             "type": [
@@ -5576,12 +5582,25 @@
           "scope": {
             "type": "string",
             "title": "scope",
-            "description": "The wallet compartment the row belongs to: `main` for every kind this feed carries\n (deposits and withdrawals are main's). A client in scope mode keeps only the rows\n whose `scope` is its own; compartment moves and scope payouts are not in this feed."
+            "description": "The wallet compartment the row belongs to: `main` for deposits and withdrawals, the\n compartment that is not `main` for every other kind. A client in scope mode keeps only\n the rows whose `scope` is its own. Scope payouts into the compartment are not in this\n feed."
+          },
+          "from_scope": {
+            "type": "string",
+            "title": "from_scope"
+          },
+          "to_scope": {
+            "type": "string",
+            "title": "to_scope"
+          },
+          "memo": {
+            "type": "string",
+            "title": "memo",
+            "description": "charge only — the service's words for it, plain text"
           }
         },
         "title": "Operation",
         "additionalProperties": false,
-        "description": "One row of the timeline. `kind` is the discriminator — it decides which of the\n remaining fields carry a value; the rest are empty. Deliberately flat rather than a\n oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat\n message with a documented discriminator survives the pipeline unambiguously.\n\n | field        | deposit | withdrawal |\n | ------------ | ------- | ---------- |\n | amount       | ✓       | ✓ (gross)  |\n | fee          |         | ✓          |\n | net_amount   |         | ✓          |\n | network      | ✓       | ✓          |\n | address      |         | ✓          |\n | tx_ref       | ✓       | ✓ at settle|"
+        "description": "One row of the timeline. `kind` is the discriminator — it decides which of the\n remaining fields carry a value; the rest are empty. Deliberately flat rather than a\n oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat\n message with a documented discriminator survives the pipeline unambiguously.\n\n | field        | deposit | withdrawal  | move, spill, spill_return | charge | capture |\n | ------------ | ------- | ----------- | ------------------------- | ------ | ------- |\n | amount       | ✓       | ✓ (gross)   | ✓                         | ✓      | ✓       |\n | fee          |         | ✓           |                           |        |         |\n | net_amount   |         | ✓           |                           |        |         |\n | network      | ✓       | ✓           |                           |        |         |\n | address      |         | ✓           |                           |        |         |\n | tx_ref       | ✓       | ✓ at settle |                           |        |         |\n | from_scope   |         |             | ✓                         |        |         |\n | to_scope     |         |             | ✓                         |        |         |\n | memo         |         |             |                           | ✓      |         |"
       },
       "banking.v1.OperationList": {
         "type": "object",
@@ -6578,6 +6597,33 @@
         "title": "ScopePolicy",
         "additionalProperties": false,
         "description": "What it takes to move money into a scope, and how far its services may move money\n without an approval. Limits are decimal USDT strings; an empty limit means none."
+      },
+      "banking.v1.ScopeUnit": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "name",
+            "description": "\"SA Tokens\""
+          },
+          "symbol": {
+            "type": "string",
+            "title": "symbol",
+            "description": "\"SAT\""
+          },
+          "usd_micros": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "title": "usd_micros",
+            "format": "int64",
+            "description": "what one unit costs, in millionths of a USD"
+          }
+        },
+        "title": "ScopeUnit",
+        "additionalProperties": false,
+        "description": "The currency a scope's service sells in. A view: the money is USDT, shown as USD, and\n `amount / (usd_micros / 1e6)` of the unit beside it."
       },
       "banking.v1.Session": {
         "type": "object",

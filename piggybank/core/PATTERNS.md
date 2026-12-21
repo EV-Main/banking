@@ -397,7 +397,8 @@ caller's own, never banking's. Into another user: the `compartments` flag, `scop
 BOOK_FILL on the hold's own mandate, and the holder not frozen. A due hold is not capturable;
 voiding it expires it; the reaper releases due holds (`scope_holds::expire_due_holds`).
 A `Reserve` without the user's mandate is `mandate_required`; the mandate's caps
-(`cap_per_op`, `cap_24h`, `cap_outstanding`) are checked under its row's lock. A reservation the ledger
+(`cap_per_op`, `cap_24h`, `cap_outstanding`) are checked under its row's lock, and one it would
+break is `mandate_cap`. A reservation the ledger
 refused parks like any refused reserve; the relay parks a later capture or release of that
 hold at once rather than retrying a void of nothing.
 
@@ -494,9 +495,10 @@ live CHARGE mandate: ONE posted transfer `Dr scope_claim:<s>:<user> / Cr scope_a
 takes the key lock, the compartment's claim lock, then the mandate row `FOR UPDATE` (a Reserve's
 order), and the admission checks in order: the `compartments` grant, the credited account's owner
 (`not_account_owner`; `fee`/`treasury` are refused by label first), the scope's state
-(`scope_frozen` / `scope_closed`), the mandate (`admit_draw`: liveness, CHARGE listed, `cap_per_op`,
-`cap_24h` — `cap_outstanding` is a Reserve-only cap, a charge holds nothing — all
-`mandate_required`), `user_frozen`, and `spendable_locked` of the compartment. The row is
+(`scope_frozen` / `scope_closed`), the mandate (`admit_draw`: liveness and CHARGE listed are
+`mandate_required`; `cap_per_op`, `cap_24h` are `mandate_cap` — `cap_outstanding` is a
+Reserve-only cap, a charge holds nothing), `user_frozen`, and `spendable_locked` of the
+compartment, or the spill below. The row is
 `pending` until the relay posts it; a `pending` charge is counted from the row in
 `unapplied_debits` (the `scope_charges` kind is left out of the outbox scan) and, with every
 `posted` one, in the mandate's rolling 24 h usage; a `failed` one (ledger refusal or park) counts
@@ -511,6 +513,41 @@ is deliberately left `pending` (the leg may have posted; its amount keeps counti
 compartment). Settle it by hand: look the transfer id (`uuid_v5(charge_id, "scope:charge")`) up
 on the ledger — present: `UPDATE scope_charges SET state='posted'` and unpark; absent: unpark
 (it posts, or expires after the hour) or `UPDATE ... SET state='failed', failure_reason='manual'`.
+
+**Spill** (`MandateOperation::Spill`, migration 0075). A compartment is the user's allocation to a
+scope: what runs without them. A `Reserve` or `Charge` the client marks `started_by_person`, under
+a mandate listing SPILL (only beside RESERVE or CHARGE), takes the compartment's shortfall
+(`amount − spendable`) from `main` — in the draw's own chain, so both land or neither:
+a charge is `PostLinked[Dr user:<id> / Cr scope_claim:<s>:<id> (TransferCode::ScopeSpill = 62,
+uuid_v5(charge_id, "scope:charge:spill")), the charge]`, a hold's placement `Linked[the spill
+(scope:hold:spill:<v>), the reservation]`. The store locks `main` before the compartment (a move
+in's order) when the draw is marked. The spilled part meets the scope's state and KYC floor as a
+move in would; a spill not allowed, or one `main`'s `spendable_locked` cannot cover, is
+`insufficient_funds`. The whole draw counts against the mandate's caps. The row records
+`spilled`; a `pending` charge's spill counts against `main` from the row
+(`scope_charges::pending_spills`), and against the compartment it nets out
+(`pending_charges`, `relay::chain_debit` crediting the chain's own spill). A hold's release (void,
+expiry, revoke) gives back `min(spilled, remaining)` to `main` in the void's chain
+(`scope:hold:return:<v>`): a capture spends the compartment's own money first. Banking cannot
+see who clicked — the mark is the client's word, which the user accepted by granting SPILL to
+that client. KIND_HOLD_PLACED / KIND_CHARGED carry `spilled`; a release's event carries what it
+returned.
+
+**The scope's unit** (`PublishUnit`, `scope_units`). The currency a scope's service sells in,
+`{name, symbol, usd_micros}`, current-only, published by the one client the grants file marks
+`unit` in the scope (`Grants::new` refuses two). A view: the wallet shows a compartment in USD
+with the unit beneath; money stays USDT. Carried on `CompartmentService`'s `Compartment.unit`.
+
+**`GetUserBalance`** (scope.v1). A user's compartment as a draw by the caller would see it now:
+`available` is exactly what a Charge is checked against (`Ledger::spendable`: balance − holds −
+recorded and unposted), `held`, `main`'s spendable when the mandate lists SPILL, and the
+mandate's caps with `used_24h` / `outstanding` (`scope_mandates::usage`). Needs the
+`compartments` grant (`not_granted`) and a live mandate of the user for the caller — none, or a
+subject banking has no wallet for, is `mandate_required`.
+
+**Refunds** are a `Payout` with `PAYOUT_REASON_REFUND` from an account the client owns into
+the user's compartment, under the automatic ceilings like every automatic reason. It lands in
+the compartment, whatever part of the charge spilled from `main`.
 
 **Invoices** (`scope.v1.InvoiceService` on the scope listener, `banking.v1.InvoicePaymentService`
 on the client one; `domain::scope_invoices`, `scope_invoices`, migration 0056). A client issues
@@ -724,6 +761,8 @@ aggregate, applied under the row lock; the TB non-negative flag is the ledger ba
 | `UnparkEvent` | admin (`OutboxManage`) | `require_permission` | parked ∧ not dispatched ∧ **not compensated** (the double-apply guard) |
 | `ScopeLedgerService.OpenAccount` | a service client | own listener: mTLS client certificate → `ClientId`, `typ=service` token whose `sub` is that client | grant in the scope (not `main`) ∧ label under the client's prefix ∧ not `fee`/`treasury` ∧ not another client's; idempotent by `(client, scope, rpc, key)` |
 | `ScopeLedgerService.GetBalances` | a service client | as above | grant in the scope; only accounts the client owns |
+| `ScopeLedgerService.GetUserBalance` | a service client | as above | grant with `compartments` ∧ the user's live mandate for the caller in the scope (else `mandate_required`) |
+| `ScopeLedgerService.PublishUnit` | a service client | as above | grant with `unit` in the scope |
 | `ScopeLedgerService.Transfer` | a service client | as above | grant ∧ a current grant covers the source's label ∧ owns the source ∧ source not `fee`/`treasury` ∧ destination `fee` ∧ scope not frozen ∧ automatic ceilings per `(client, scope)` ∧ spendable ≥ amount (TB flag backstop); idempotent by `(client, scope, rpc, key)` |
 
 The `kyc_level ≥ 1` arms above are the **enforced** position of the deployment switch

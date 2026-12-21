@@ -20,7 +20,8 @@ use domain::{
 		AutoTransferFacts, ClientId, Grants, Hold, HoldDestination, HoldError, HoldId, HoldTerms, IDEMPOTENCY_CONFLICT, LedgerRefusal, MandateOperation, ScopeTransfer, ScopeTransferId,
 		SubjectRef, TransferReason, TransferTerms, canonical,
 	},
-	scopes::{ScopeAccountLabel, ScopeId, ScopeState},
+	scope_mandates::Mandate,
+	scopes::{ScopeAccountLabel, ScopeId, ScopeState, ScopeUnit},
 };
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -30,8 +31,8 @@ use crate::ports::{
 	compartments::{CompartmentStore, ScopeRecord},
 	ledger::{Ledger, LockedReads},
 	scope_ledger::{
-		CaptureTarget, HoldAdmission, HoldChange, HoldChangeFacts, HoldFacts, HoldStore, MoneyEventRecord, MoneyEventStore, OwnedAccount, RPC_CAPTURE, RPC_OPEN_ACCOUNT, RPC_RESERVE,
-		RPC_TRANSFER, RPC_VOID, Recorded, RecordedHold, RecordedTransfer, RequestKey, ScopeLedgerStore, StoredRequest, TransferAdmission, TransferFacts,
+		CaptureTarget, HoldAdmission, HoldChange, HoldChangeFacts, HoldFacts, HoldStore, HoldUser, MandateDraw, MandatedUser, MoneyEventRecord, MoneyEventStore, OwnedAccount, RPC_CAPTURE,
+		RPC_OPEN_ACCOUNT, RPC_RESERVE, RPC_TRANSFER, RPC_VOID, Recorded, RecordedHold, RecordedTransfer, RequestKey, ScopeLedgerStore, StoredRequest, TransferAdmission, TransferFacts,
 	},
 };
 
@@ -152,6 +153,61 @@ fn ledger_key(account: &OwnedAccount) -> LedgerAccountKey {
 
 async fn posted(ledger: &dyn Ledger, account: &OwnedAccount) -> Result<Usdt, DomainError> {
 	Ok(Usdt::from_base_units(ledger.balance(&ledger_key(account)).await?.posted))
+}
+
+/// A user's money as a draw by the caller would see it now, with the caller's mandate from them.
+#[derive(Clone, Debug)]
+pub struct UserBalanceView {
+	/// What a Charge of the compartment is checked against: spendable, net of everything
+	/// recorded and not yet on the ledger.
+	pub available: Usdt,
+	/// Reserved on the compartment by holds, any client's.
+	pub held: Usdt,
+	/// `main`'s spendable, when the mandate lists SPILL.
+	pub main_available: Option<Usdt>,
+	pub mandate: MandateDraw,
+}
+
+/// [`UserBalanceView`] for `auth_subject`: needs the caller's `compartments` grant and a live
+/// mandate from the user — banking having no wallet for them is the same `mandate_required`.
+pub async fn get_user_balance(ports: &ScopeLedgerPorts<'_>, client: &ClientId, scope: &ScopeId, auth_subject: &str) -> Result<UserBalanceView, TransferError> {
+	granted_scope(ports, client, scope).await?;
+	if !ports.grants.compartments(client, scope) {
+		return Err(TransferError::Refused(LedgerRefusal::NotGranted));
+	}
+	check_subject(auth_subject)?;
+	let MandatedUser { user, draw, .. } = ports
+		.holds
+		.mandated_user(client, scope, auth_subject)
+		.await?
+		.filter(|mandated| mandated.draw.mandate.is_live(mandated.now))
+		.ok_or(TransferError::Refused(LedgerRefusal::MandateRequired))?;
+	let compartment = LedgerAccountKey::ScopeClaim(user.id, scope.clone());
+	let held = ports.ledger.balance(&compartment).await.map_err(DomainError::from)?.locked;
+	let available = ports.ledger.spendable(&compartment).await.map_err(DomainError::from)?;
+	let main_available = if draw.mandate.terms.lists(MandateOperation::Spill) {
+		Some(Usdt::from_base_units(
+			ports.ledger.spendable(&LedgerAccountKey::UserClaim(user.id)).await.map_err(DomainError::from)?,
+		))
+	} else {
+		None
+	};
+	Ok(UserBalanceView {
+		available: Usdt::from_base_units(available),
+		held: Usdt::from_base_units(held),
+		main_available,
+		mandate: draw,
+	})
+}
+
+/// Set the scope's unit; only the client granted `unit` in the scope may. When it was set, unix
+/// seconds.
+pub async fn publish_unit(ports: &ScopeLedgerPorts<'_>, client: &ClientId, scope: &ScopeId, unit: &ScopeUnit) -> Result<i64, TransferError> {
+	granted_scope(ports, client, scope).await?;
+	if !ports.grants.unit(client, scope) {
+		return Err(TransferError::Refused(LedgerRefusal::NotGranted));
+	}
+	Ok(ports.scopes.publish_unit(scope, unit, client).await?)
 }
 
 /// Balances of the caller's accounts in `scope`: every one it owns when `labels` is empty,
@@ -321,6 +377,39 @@ pub struct ReserveRequest {
 	pub ttl_seconds: u32,
 	pub subject_ref: SubjectRef,
 	pub idempotency_key: String,
+	/// The client's word that the person started this draw: under a mandate listing SPILL, the
+	/// compartment's shortfall is taken from `main`.
+	pub started_by_person: bool,
+}
+
+/// What a draw of `amount` takes from `main` first: the part the compartment cannot cover, when
+/// the client marks the draw as the person's own and their mandate lists SPILL. Read under
+/// `main`'s and the compartment's locks, which the store takes when the admission `spills()`.
+pub(crate) async fn shortfall_from_main(
+	ledger: &dyn Ledger,
+	scope: &ScopeRecord,
+	user: HoldUser,
+	mandate: &Mandate,
+	started_by_person: bool,
+	amount: Usdt,
+	reads: &mut dyn LockedReads,
+) -> Result<Usdt, TransferError> {
+	let compartment = LedgerAccountKey::ScopeClaim(user.id, scope.id.clone());
+	let spendable = Usdt::from_base_units(ledger.spendable_locked(&compartment, reads).await.map_err(DomainError::from)?);
+	if spendable >= amount {
+		return Ok(Usdt::ZERO);
+	}
+	let shortfall = amount.checked_sub(spendable).expect("spendable is below amount");
+	// A spill is money into the scope: the scope's state and KYC floor hold as for a move in.
+	let refused = Err(TransferError::Refused(LedgerRefusal::InsufficientFunds));
+	if !started_by_person || !mandate.terms.lists(MandateOperation::Spill) || scope.state.refuses_money_in().is_some() || !scope.policy.admits_kyc(user.kyc_level) {
+		return refused;
+	}
+	let main = ledger.spendable_locked(&LedgerAccountKey::UserClaim(user.id), reads).await.map_err(DomainError::from)?;
+	if Usdt::from_base_units(main) < shortfall {
+		return refused;
+	}
+	Ok(shortfall)
 }
 
 /// Longest `auth_subject` accepted, in bytes — what `users.auth_subject` was ever given.
@@ -362,12 +451,13 @@ pub async fn reserve(ports: &ScopeLedgerPorts<'_>, client: &ClientId, request: R
 		return Err(DomainError::Validation("amount must be positive".into()).into());
 	}
 	granted_scope(ports, client, &request.scope).await?;
-	let terms = canonical(&[
-		&request.auth_subject,
-		&request.amount.base_units().to_string(),
-		&request.ttl_seconds.to_string(),
-		request.subject_ref.as_str(),
-	]);
+	let (amount, ttl) = (request.amount.base_units().to_string(), request.ttl_seconds.to_string());
+	let mut fields = vec![request.auth_subject.as_str(), &amount, &ttl, request.subject_ref.as_str()];
+	// Only when set, so a key recorded before the flag existed still reads as the same terms.
+	if request.started_by_person {
+		fields.push("person");
+	}
+	let terms = canonical(&fields);
 	let key = RequestKey {
 		client,
 		scope: &request.scope,
@@ -392,6 +482,10 @@ struct ReserveAdmission<'a> {
 
 #[async_trait]
 impl HoldAdmission for ReserveAdmission<'_> {
+	fn spills(&self) -> bool {
+		self.request.started_by_person
+	}
+
 	async fn admit(&self, facts: &HoldFacts, reads: &mut dyn LockedReads) -> Result<Hold, TransferError> {
 		let request = self.request;
 		let scope = facts.scope.as_ref().ok_or_else(|| DomainError::NotFound {
@@ -420,11 +514,7 @@ impl HoldAdmission for ReserveAdmission<'_> {
 		if user.blocked {
 			return Err(TransferError::Refused(LedgerRefusal::UserFrozen));
 		}
-		let compartment = LedgerAccountKey::ScopeClaim(user.id, request.scope.clone());
-		let spendable = self.ports.ledger.spendable_locked(&compartment, reads).await.map_err(DomainError::from)?;
-		if Usdt::from_base_units(spendable) < request.amount {
-			return Err(TransferError::Refused(LedgerRefusal::InsufficientFunds));
-		}
+		let spilled = shortfall_from_main(self.ports.ledger, scope, user, &draw.mandate, request.started_by_person, request.amount, reads).await?;
 		let expires_at = draw.mandate.hold_expiry(request.ttl_seconds, facts.now);
 		Ok(Hold::place(
 			HoldId::new(),
@@ -436,6 +526,8 @@ impl HoldAdmission for ReserveAdmission<'_> {
 				expires_at,
 				subject_ref: request.subject_ref.clone(),
 				mandate_id: draw.mandate.id,
+				spilled,
+				started_by_person: request.started_by_person,
 			},
 		)?)
 	}
