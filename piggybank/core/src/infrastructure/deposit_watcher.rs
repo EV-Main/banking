@@ -61,7 +61,7 @@ use crate::{
 		custody::ChainCustody,
 		deposits::PgDeposits,
 		evm_rpc::{TRANSFER_TOPIC, address_from_topic, hex_to_u64, pad_topic, word_to_u128},
-		rails::{repo, set_scan_cursor},
+		rails::{self, repo, set_scan_cursor},
 		telemetry,
 	},
 };
@@ -74,9 +74,6 @@ const RPC_MAX_RETRIES: u32 = 5;
 const RPC_BASE_BACKOFF_MS: u64 = 1000;
 /// Max backoff between retries — caps the exponential ramp.
 const RPC_MAX_BACKOFF_MS: u64 = 30_000;
-/// Max poll interval after repeated cycle failures, in seconds — the adaptive ceiling
-/// so a down endpoint isn't hammered at the normal cadence.
-const CYCLE_MAX_BACKOFF_SECS: u64 = 300;
 /// Floor for the adaptive `eth_getLogs` window. Below this the endpoint is refusing the
 /// query for a reason other than its width (free tiers also cap how deep into history a
 /// getLogs may reach), so narrowing further is pointless and the cycle fails instead.
@@ -185,10 +182,6 @@ impl DepositWatcher {
 	/// Poll until `shutdown` is cancelled. A failed cycle is logged and retried next poll
 	/// from the unchanged cursor — at-least-once, and crediting is idempotent, so nothing is
 	/// lost or double-counted.
-	///
-	/// Consecutive failures ramp the poll interval exponentially (capped at
-	/// [`CYCLE_MAX_BACKOFF_SECS`]) so a down or rate-limited endpoint isn't hammered at the
-	/// normal cadence. A single successful cycle resets the backoff to `poll_secs`.
 	pub async fn run(self, shutdown: CancellationToken) {
 		// Report the endpoint the SCAN actually uses, not `rpc_url` — they differ whenever a
 		// dedicated logs endpoint is configured, and logging the wrong one sends whoever is
@@ -206,28 +199,16 @@ impl DepositWatcher {
 				"deposit watcher: no dedicated eth_getLogs endpoint set (BSC_LOGS_RPC_URL / POLYGON_LOGS_RPC_URL) — falling back to the main RPC, which on the default public nodes REJECTS eth_getLogs; deposits will go undetected until one is configured"
 			);
 		}
-		let mut consecutive_failures: u64 = 0;
-		loop {
-			let delay = match self.scan_once().await {
-				Ok(()) => {
-					consecutive_failures = 0;
-					self.config.poll_secs
-				}
-				Err(err) => {
-					consecutive_failures += 1;
-					let backoff = cycle_backoff_secs(self.config.poll_secs, consecutive_failures);
-					warn!(network = %self.config.network, "deposit watcher: scan cycle failed, retrying in {backoff}s (failure #{consecutive_failures}): {err}");
-					backoff
-				}
-			};
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("deposit watcher: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(Duration::from_secs(delay)) => {}
-			}
-		}
+		rails::poll_with_backoff(
+			&shutdown,
+			self.config.poll_secs,
+			|| self.scan_once(),
+			|err, backoff, consecutive_failures| {
+				warn!(network = %self.config.network, "deposit watcher: scan cycle failed, retrying in {backoff}s (failure #{consecutive_failures}): {err}");
+			},
+		)
+		.await;
+		info!("deposit watcher: shutdown requested — stopping");
 	}
 
 	async fn scan_once(&self) -> Result<(), WatcherError> {
@@ -742,18 +723,6 @@ fn classify(msg: &str) -> RpcAction {
 	RpcAction::Fail
 }
 
-/// Poll interval after `failures` consecutive failed cycles: `poll_secs` doubled per
-/// failure, capped at [`CYCLE_MAX_BACKOFF_SECS`].
-///
-/// Saturating throughout. The naive `poll_secs * 2u64.pow(failures - 1)` overflows `u64`
-/// around the 60th consecutive failure — reachable in well under a day once the cap pins
-/// the cycle at 5 minutes — and an overflow there wraps to a SMALL delay, turning a
-/// backed-off watcher back into a hot loop against the endpoint already refusing it.
-fn cycle_backoff_secs(poll_secs: u64, failures: u64) -> u64 {
-	let shift = u32::try_from(failures.saturating_sub(1)).unwrap_or(u32::MAX).min(63);
-	poll_secs.saturating_mul(1u64 << shift).min(CYCLE_MAX_BACKOFF_SECS)
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1090,21 +1059,6 @@ mod tests {
 		}
 		assert_eq!(range, MIN_BLOCK_RANGE);
 		assert_eq!(steps, 5);
-	}
-
-	#[test]
-	fn cycle_backoff_ramps_then_saturates() {
-		assert_eq!(cycle_backoff_secs(12, 0), 12); // no failures yet
-		assert_eq!(cycle_backoff_secs(12, 1), 12);
-		assert_eq!(cycle_backoff_secs(12, 2), 24);
-		assert_eq!(cycle_backoff_secs(12, 3), 48);
-		assert_eq!(cycle_backoff_secs(12, 5), 192);
-		assert_eq!(cycle_backoff_secs(12, 6), CYCLE_MAX_BACKOFF_SECS); // 384 → capped
-		// The regression: a long outage must stay pinned at the ceiling, never wrap around
-		// to a short delay that hammers the endpoint that is already refusing us.
-		assert_eq!(cycle_backoff_secs(12, 60), CYCLE_MAX_BACKOFF_SECS);
-		assert_eq!(cycle_backoff_secs(12, 64), CYCLE_MAX_BACKOFF_SECS);
-		assert_eq!(cycle_backoff_secs(12, u64::MAX), CYCLE_MAX_BACKOFF_SECS);
 	}
 
 	#[test]

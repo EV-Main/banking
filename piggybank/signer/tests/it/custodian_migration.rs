@@ -20,8 +20,6 @@
 //! that no network is involved. The Turnkey client itself is covered by the unit tests in
 //! `src/turnkey.rs`.
 
-use crate::common;
-
 use std::sync::Arc;
 
 use domain::money::Network;
@@ -38,6 +36,8 @@ use piggybank_signer::{
 use sqlx::PgPool;
 use tonic::{Code, Request};
 use uuid::Uuid;
+
+use crate::common;
 
 const NETWORK: Network = Network::Bep20;
 
@@ -356,22 +356,20 @@ async fn a_failed_replacement_insert_rolls_the_supersede_back() {
 
 	let public_key = secp256k1_pubkey(&gen_secp256k1());
 	let address = evm_address(&public_key).expect("derive");
+	let replacement = |id, derivation_index| NewTurnkeySecret {
+		id,
+		user_id,
+		network: NETWORK,
+		public_key: &public_key,
+		address: &address,
+		sign_with: &address,
+		key_alg: "secp256k1",
+		derivation_index,
+	};
+	// Reusing the row being archived as the NEW row's primary key makes the second statement
+	// fail after the first has already succeeded.
 	let err = secrets
-		.migrate_to_custodian(
-			old_id,
-			&NewTurnkeySecret {
-				// Reusing the row being archived as the NEW row's primary key makes the second
-				// statement fail after the first has already succeeded.
-				id: old_id,
-				user_id,
-				network: NETWORK,
-				public_key: &public_key,
-				address: &address,
-				sign_with: &address,
-				key_alg: "secp256k1",
-				derivation_index: 1,
-			},
-		)
+		.migrate_to_custodian(old_id, &replacement(old_id, 1))
 		.await
 		.expect_err("a replacement row that cannot be inserted must fail the whole migration");
 	assert!(format!("{err}").contains("wallet_secrets_pkey"), "expected the PK conflict to surface, got: {err}");
@@ -383,43 +381,13 @@ async fn a_failed_replacement_insert_rolls_the_supersede_back() {
 
 	// And a well-formed replacement still migrates cleanly afterwards — the failed attempt
 	// left no residue to trip over.
-	let migrated = secrets
-		.migrate_to_custodian(
-			old_id,
-			&NewTurnkeySecret {
-				id: Uuid::new_v4(),
-				user_id,
-				network: NETWORK,
-				public_key: &public_key,
-				address: &address,
-				sign_with: &address,
-				key_alg: "secp256k1",
-				derivation_index: 1,
-			},
-		)
-		.await
-		.expect("the retry commits");
+	let migrated = secrets.migrate_to_custodian(old_id, &replacement(Uuid::new_v4(), 1)).await.expect("the retry commits");
 	assert!(migrated);
 	assert_eq!(active_row(&db.pool, user_id).await.expect("active row").0, "turnkey");
 
 	// A second attempt against the now-archived row reports the lost race instead of
 	// inserting a second active key behind the first one's back.
-	let lost = secrets
-		.migrate_to_custodian(
-			old_id,
-			&NewTurnkeySecret {
-				id: Uuid::new_v4(),
-				user_id,
-				network: NETWORK,
-				public_key: &public_key,
-				address: &address,
-				sign_with: &address,
-				key_alg: "secp256k1",
-				derivation_index: 2,
-			},
-		)
-		.await
-		.expect("a lost race is not an error");
+	let lost = secrets.migrate_to_custodian(old_id, &replacement(Uuid::new_v4(), 2)).await.expect("a lost race is not an error");
 	assert!(!lost, "an already-archived row must not be migrated twice");
 
 	db.cleanup().await;

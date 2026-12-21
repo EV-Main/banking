@@ -70,10 +70,6 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// extra pull; minutes bound how long a rewound stream goes unnoticed.
 pub const CONTINUITY_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// Ceiling on the retry delay when taking the consumer lock fails outright (the pool, not a
-/// holder: a holder makes the acquire block, not fail).
-const LOCK_RETRY_MAX: Duration = Duration::from_secs(30);
-
 /// `scopes.display_name`'s CHECK. concierge caps it at 80 bytes, so only an empty name
 /// (concierge's default) or a contract change trips it; the id stands in rather than the
 /// event being refused.
@@ -164,25 +160,14 @@ impl ScopeEventsConsumer {
 	/// Run until `shutdown` is cancelled, following the stream only while holding the
 	/// consumer lock. A lost lock session is re-acquired rather than exited on.
 	pub async fn run(self, shutdown: CancellationToken) {
-		let mut lock_backoff = Duration::from_millis(500);
 		loop {
-			let mut lock = tokio::select! {
-				biased;
-				() = shutdown.cancelled() => return,
-				lock = singleton::acquire(&self.pool, singleton::keys::SCOPE_EVENTS) => match lock {
-					Ok(lock) => lock,
-					Err(err) => {
-						error!(retry_in = ?lock_backoff, "scope events: could not take the consumer lock: {err}");
-						tokio::select! {
-							() = shutdown.cancelled() => return,
-							() = tokio::time::sleep(lock_backoff) => {},
-						}
-						lock_backoff = lock_backoff.saturating_mul(2).min(LOCK_RETRY_MAX);
-						continue;
-					}
-				},
+			let Some(mut lock) = singleton::acquire_until(&self.pool, singleton::keys::SCOPE_EVENTS, &shutdown, |err, retry_in| {
+				error!(?retry_in, "scope events: could not take the consumer lock: {err}");
+			})
+			.await
+			else {
+				return;
 			};
-			lock_backoff = Duration::from_millis(500);
 			info!(every = ?self.poll_interval, "scope events: holding the consumer lock — following concierge's scope stream");
 			let stop = self.follow(&mut lock, &shutdown).await;
 			// Closed, not dropped: a dropped connection returns to the pool still holding the

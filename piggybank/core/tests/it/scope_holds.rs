@@ -7,8 +7,6 @@
 //! Users consent through real mandates ([`consent`]); the caps themselves are
 //! `scope_mandates.rs`'s. Each test works in scopes, clients and users of its own.
 
-use std::sync::Arc;
-
 use domain::{
 	balance::{LedgerAccountKey, TransferCode},
 	error::DomainError,
@@ -19,70 +17,25 @@ use domain::{
 };
 use piggybank_core::{
 	application::{
-		scope_ledger::{self as ledger_app, CaptureRequest, ListHoldsRequest, ReserveRequest, ScopeLedgerPorts, TransferError, TransferRequest, VoidRequest},
-		scope_mandates::{self as mandates_app, GrantRequest, MandatePorts},
+		scope_ledger::{self as ledger_app, CaptureRequest, ListHoldsRequest, ReserveRequest, TransferError, TransferRequest, VoidRequest},
+		scope_mandates::{self as mandates_app, GrantRequest},
 	},
-	infrastructure::{compartments::PgCompartments, relay::Relay, scope_holds, scope_ledger::PgScopeLedger},
+	infrastructure::scope_holds,
 	ports::{
-		ledger::{Ledger, LedgerBalance, LedgerTransfer},
+		ledger::{LedgerBalance, LedgerTransfer},
 		scope_ledger::{CaptureTarget, EventAccount, RecordedHold},
 		scope_mandates::RecordedMandate,
 	},
 };
-use sqlx::PgPool;
-use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::common;
-
-struct Harness {
-	pool: PgPool,
-	ledger: Arc<dyn Ledger>,
-	store: PgScopeLedger,
-	scopes: PgCompartments,
-	relay: Relay,
-	notify: Arc<Notify>,
-	_serial: tokio::sync::MutexGuard<'static, ()>,
-}
+use crate::common::{
+	self,
+	scope_harness::{self, Harness, key, label, mandate_ports, ports, usdt},
+};
 
 async fn harness() -> Option<Harness> {
-	let serial = common::outbox_serial().await;
-	let pool = common::pool().await?;
-	let ledger = common::seeded_ledger(&pool, "scope hold tests").await?;
-	let notify = Arc::new(Notify::new());
-	Some(Harness {
-		store: PgScopeLedger::new(pool.clone()),
-		scopes: PgCompartments::new(pool.clone()),
-		relay: Relay::new(pool.clone(), ledger.clone(), Arc::new(piggybank_core::infrastructure::custody::StubCustody), notify.clone()),
-		pool,
-		ledger,
-		notify,
-		_serial: serial,
-	})
-}
-
-fn ports<'a>(h: &'a Harness, grants: &'a Grants) -> ScopeLedgerPorts<'a> {
-	ScopeLedgerPorts {
-		grants,
-		store: &h.store,
-		holds: &h.store,
-		events: &h.store,
-		scopes: &h.scopes,
-		ledger: h.ledger.as_ref(),
-		relay: &h.notify,
-	}
-}
-
-fn usdt(raw: &str) -> Usdt {
-	Usdt::parse_decimal(raw).unwrap()
-}
-
-fn label(raw: &str) -> ScopeAccountLabel {
-	ScopeAccountLabel::parse(raw).unwrap()
-}
-
-fn key() -> String {
-	Uuid::new_v4().to_string()
+	scope_harness::harness("scope hold tests").await
 }
 
 fn fresh_client() -> ClientId {
@@ -91,15 +44,6 @@ fn fresh_client() -> ClientId {
 
 fn subject() -> SubjectRef {
 	SubjectRef::parse(&format!("subscription:{}", Uuid::new_v4())).unwrap()
-}
-
-fn mandate_ports<'a>(h: &'a Harness, grants: &'a Grants) -> MandatePorts<'a> {
-	MandatePorts {
-		grants,
-		store: &h.store,
-		scopes: &h.scopes,
-		relay: &h.notify,
-	}
 }
 
 /// `user`'s mandate for `client` in `scope`, its caps out of the way: RESERVE, and BOOK_FILL
@@ -128,21 +72,8 @@ async fn consent(h: &Harness, grants: &Grants, client: &ClientId, scope: &ScopeI
 	.unwrap()
 }
 
-/// A scope of this test's own, active, default policy, banking's fee collector open.
 async fn own_scope(h: &Harness) -> ScopeId {
-	let id = ScopeId::parse(&format!("h_{}", &Uuid::new_v4().simple().to_string()[..12])).unwrap();
-	sqlx::query("INSERT INTO scopes (id, display_name) VALUES ($1, 'Hold scope')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	sqlx::query("INSERT INTO scope_policies (scope) VALUES ($1)").bind(id.as_str()).execute(&h.pool).await.unwrap();
-	sqlx::query("INSERT INTO scope_accounts (scope, label, owner_client) VALUES ($1, 'fee', 'banking')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	id
+	scope_harness::own_scope(h, "h", "Hold scope").await
 }
 
 /// A user with `amount` in their compartment in `scope`, straight on the ledger (custody grows

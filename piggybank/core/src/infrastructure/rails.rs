@@ -24,11 +24,14 @@ use std::{
 
 use domain::money::Network;
 use evbanking_auth::ServiceTokenSource;
-use evbanking_contracts::signer::v1::{ProvisionAddressRequest, signer_service_client::SignerServiceClient};
+use evbanking_contracts::signer::v1::{ProvisionAddressRequest, ProvisionAddressResponse, signer_service_client::SignerServiceClient};
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
+use tokio_util::sync::CancellationToken;
 use tonic::{Code, Request, Status, transport::Channel};
 use uuid::Uuid;
+
+use crate::ports::custody::CustodyError;
 
 /// The reserved gas-station account id, shared by every rail's sweep and distinct from the nil
 /// treasury: a wallet holding only the rail's native coin (BNB/POL, Toncoin, TRX), used to top
@@ -43,6 +46,61 @@ pub(super) const GAS_STATION: Uuid = Uuid::from_u128(1);
 /// chain or Postgres then stores. A clock before the epoch reads as 0.
 pub(super) fn now_unix_secs() -> u64 {
 	std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Run `cycle` every `interval` until `shutdown`; `failed` hears a failed cycle.
+pub(super) async fn poll<E>(shutdown: &CancellationToken, interval: Duration, mut cycle: impl AsyncFnMut() -> Result<(), E>, failed: impl Fn(E)) {
+	loop {
+		if let Err(err) = cycle().await {
+			failed(err);
+		}
+		tokio::select! {
+			() = shutdown.cancelled() => return,
+			() = tokio::time::sleep(interval) => {}
+		}
+	}
+}
+
+/// [`poll`], with consecutive failures ramping the interval exponentially up to
+/// [`CYCLE_MAX_BACKOFF_SECS`] so a down or rate-limited endpoint isn't hammered at the normal
+/// cadence; one success resets it. `failed` hears the error, the delay before the next cycle in
+/// seconds, and how many cycles in a row have failed.
+pub(super) async fn poll_with_backoff<E>(shutdown: &CancellationToken, poll_secs: u64, mut cycle: impl AsyncFnMut() -> Result<(), E>, failed: impl Fn(E, u64, u64)) {
+	let mut consecutive_failures: u64 = 0;
+	loop {
+		let delay = match cycle().await {
+			Ok(()) => {
+				consecutive_failures = 0;
+				poll_secs
+			}
+			Err(err) => {
+				consecutive_failures += 1;
+				let backoff = cycle_backoff_secs(poll_secs, consecutive_failures);
+				failed(err, backoff, consecutive_failures);
+				backoff
+			}
+		};
+		tokio::select! {
+			() = shutdown.cancelled() => return,
+			() = tokio::time::sleep(Duration::from_secs(delay)) => {}
+		}
+	}
+}
+
+/// Max poll interval after repeated cycle failures, in seconds — the adaptive ceiling
+/// so a down endpoint isn't hammered at the normal cadence.
+const CYCLE_MAX_BACKOFF_SECS: u64 = 300;
+
+/// Poll interval after `failures` consecutive failed cycles: `poll_secs` doubled per
+/// failure, capped at [`CYCLE_MAX_BACKOFF_SECS`].
+///
+/// Saturating throughout. The naive `poll_secs * 2u64.pow(failures - 1)` overflows `u64`
+/// around the 60th consecutive failure — reachable in well under a day once the cap pins
+/// the cycle at 5 minutes — and an overflow there wraps to a SMALL delay, turning a
+/// backed-off watcher back into a hot loop against the endpoint already refusing it.
+fn cycle_backoff_secs(poll_secs: u64, failures: u64) -> u64 {
+	let shift = u32::try_from(failures.saturating_sub(1)).unwrap_or(u32::MAX).min(63);
+	poll_secs.saturating_mul(1u64 << shift).min(CYCLE_MAX_BACKOFF_SECS)
 }
 
 /// The failure taxonomy every rail's deposit and withdrawal watcher shares. No single watcher
@@ -203,30 +261,27 @@ impl RefusalBackoff {
 	}
 }
 
-/// A system wallet's on-chain address for `network`, resolved once via `ProvisionAddress`
-/// (`Uuid::nil()` = treasury, [`GAS_STATION`] = gas station) and cached in `cell`. A transient
-/// failure leaves the cell empty so a later cycle retries.
-pub(super) async fn address(
-	cell: &OnceCell<String>,
+/// The treasury's and the gas station's addresses on `network`, each resolved once via
+/// `ProvisionAddress` and cached in its cell. A transient failure leaves the cell empty so a later
+/// cycle retries.
+pub(super) async fn system_wallets(
+	treasury: &OnceCell<String>,
+	gas_station: &OnceCell<String>,
 	signer: &SignerServiceClient<Channel>,
 	service_token: Option<&ServiceTokenSource>,
 	network: &str,
-	id: Uuid,
-) -> Result<String, SweepError> {
+) -> Result<(String, String), SweepError> {
+	Ok((
+		address(treasury, signer, service_token, network, Uuid::nil()).await?,
+		address(gas_station, signer, service_token, network, GAS_STATION).await?,
+	))
+}
+
+async fn address(cell: &OnceCell<String>, signer: &SignerServiceClient<Channel>, service_token: Option<&ServiceTokenSource>, network: &str, id: Uuid) -> Result<String, SweepError> {
 	cell.get_or_try_init(|| async {
-		let mut request = Request::new(ProvisionAddressRequest {
-			user_id: id.to_string(),
-			network: network.to_owned(),
-		});
-		if let Some(token) = service_token {
-			request = token.authorize(request);
-		}
-		let response = signer
-			.clone()
-			.provision_address(request)
+		let response = provision(signer, service_token, network, id)
 			.await
-			.map_err(|s| SweepError::Signer(format!("resolve system wallet {id}: {}", s.message())))?
-			.into_inner();
+			.map_err(|s| SweepError::Signer(format!("resolve system wallet {id}: {}", s.message())))?;
 		if response.address_kind != "derived" {
 			return Err(SweepError::Config(format!("system wallet {id} is not a derived address (kind={})", response.address_kind)));
 		}
@@ -234,6 +289,29 @@ pub(super) async fn address(
 	})
 	.await
 	.cloned()
+}
+
+/// A custody system wallet's address on `network` (`Uuid::nil()` = treasury, [`GAS_STATION`] = gas
+/// station); `what` names it to the operator.
+pub(super) async fn custody_address(signer: &SignerServiceClient<Channel>, service_token: Option<&ServiceTokenSource>, network: &str, id: Uuid, what: &str) -> Result<String, CustodyError> {
+	let response = provision(signer, service_token, network, id)
+		.await
+		.map_err(|s| CustodyError::Unavailable(format!("resolve {what} address: {}", s.message())))?;
+	if response.address_kind != "derived" {
+		return Err(CustodyError::Rejected(format!("{what} address is not fundable (kind={})", response.address_kind)));
+	}
+	Ok(response.address)
+}
+
+async fn provision(signer: &SignerServiceClient<Channel>, service_token: Option<&ServiceTokenSource>, network: &str, id: Uuid) -> Result<ProvisionAddressResponse, Status> {
+	let mut request = Request::new(ProvisionAddressRequest {
+		user_id: id.to_string(),
+		network: network.to_owned(),
+	});
+	if let Some(token) = service_token {
+		request = token.authorize(request);
+	}
+	Ok(signer.clone().provision_address(request).await?.into_inner())
 }
 
 /// Addresses on `network` that can still hold funds: a credited deposit exists that no sweep
@@ -275,6 +353,21 @@ mod tests {
 
 	fn addr(address: &str) -> HoldKey {
 		HoldKey::Address(address.to_owned())
+	}
+
+	#[test]
+	fn cycle_backoff_ramps_then_saturates() {
+		assert_eq!(cycle_backoff_secs(12, 0), 12); // no failures yet
+		assert_eq!(cycle_backoff_secs(12, 1), 12);
+		assert_eq!(cycle_backoff_secs(12, 2), 24);
+		assert_eq!(cycle_backoff_secs(12, 3), 48);
+		assert_eq!(cycle_backoff_secs(12, 5), 192);
+		assert_eq!(cycle_backoff_secs(12, 6), CYCLE_MAX_BACKOFF_SECS); // 384 → capped
+		// The regression: a long outage must stay pinned at the ceiling, never wrap around
+		// to a short delay that hammers the endpoint that is already refusing us.
+		assert_eq!(cycle_backoff_secs(12, 60), CYCLE_MAX_BACKOFF_SECS);
+		assert_eq!(cycle_backoff_secs(12, 64), CYCLE_MAX_BACKOFF_SECS);
+		assert_eq!(cycle_backoff_secs(12, u64::MAX), CYCLE_MAX_BACKOFF_SECS);
 	}
 
 	#[test]

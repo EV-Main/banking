@@ -50,7 +50,7 @@ use crate::{
 	application::withdrawals::settle_withdrawal,
 	config::TonConfig,
 	infrastructure::{
-		rails::{WatcherError, now_unix_secs},
+		rails::{self, WatcherError, now_unix_secs},
 		ton_custody::TonCustody,
 		ton_rpc::{JettonDeposit, TonRpc},
 	},
@@ -100,18 +100,14 @@ impl TonWithdrawalWatcher {
 
 	pub async fn run(self, shutdown: CancellationToken) {
 		info!("ton withdrawal watcher: settling jetton withdrawals on a proven outgoing transfer");
-		loop {
-			if let Err(err) = self.scan_once().await {
-				warn!("ton withdrawal watcher: scan cycle failed, retrying next poll: {err}");
-			}
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("ton withdrawal watcher: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(self.poll) => {}
-			}
-		}
+		rails::poll(
+			&shutdown,
+			self.poll,
+			|| self.scan_once(),
+			|err| warn!("ton withdrawal watcher: scan cycle failed, retrying next poll: {err}"),
+		)
+		.await;
+		info!("ton withdrawal watcher: shutdown requested — stopping");
 	}
 
 	async fn scan_once(&self) -> Result<(), WatcherError> {

@@ -16,6 +16,8 @@
 //! module still compiles the rest — hence the blanket `dead_code` allowance.
 #![allow(dead_code)]
 
+pub mod scope_harness;
+
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;

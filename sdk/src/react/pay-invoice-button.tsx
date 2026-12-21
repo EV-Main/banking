@@ -1,29 +1,8 @@
-import type { ReactNode } from 'react';
+import { PAY_INVOICE_TAG } from '../index';
+import { ActionElement, type ActionButtonProps } from './action-element';
 
-import { PAY_INVOICE_TAG, type WalletActionMode, type WalletActionOutcome } from '../index';
-import { ActionElement } from './action-element';
-
-export interface PayInvoiceButtonProps {
-  /** Bundle URL from the wallet registry (`walletEntry(entries, 'payInvoice')`). */
-  scriptUrl: string;
-  /** The invoice banking issued for this payment. */
-  invoice: string;
-  /** The scope the invoice belongs to, which pays from its own compartment. */
-  scope?: string;
-  /**
-   * Default `'popup'`. `'inline'` lets the element take the payment in this page when
-   * banking allows it for this host; otherwise it still goes to the popup.
-   */
-  mode?: WalletActionMode;
-  /** The payment finished, failed or was abandoned, in its popup or in the page. */
-  onResult: (outcome: WalletActionOutcome) => void;
-  /** Where results must come from; only for a staging stand. */
-  origin?: string;
-  /** Default `WALLET_API_VERSION`: an older element is refused and `fallback` stays. */
-  minApiVersion?: number;
-  className?: string;
-  fallback?: ReactNode;
-}
+/** `invoice` is the invoice banking issued for this payment; `scope`, the scope it belongs to, pays from its own compartment. */
+export type PayInvoiceButtonProps = ActionButtonProps & { invoice: string };
 
 /**
  * Pay a banking invoice. The element renders the button; the payment happens on

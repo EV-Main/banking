@@ -114,28 +114,23 @@ impl Sweep {
 		);
 		// Resolve + log the system wallets up front so the operator can fund the gas station
 		// with native coin (it pays the gas to move user USDT). Best-effort — retried each cycle.
-		match (self.address(&self.treasury, Uuid::nil()).await, self.address(&self.gas_station, GAS_STATION).await) {
-			(Ok(treasury), Ok(gas_station)) =>
+		match self.system_wallets().await {
+			Ok((treasury, gas_station)) =>
 				info!(network = %self.network, %treasury, %gas_station, "sweep: fund the gas station with native coin (BNB/POL) — it pays gas to sweep user USDT into the treasury"),
 			_ => warn!("sweep: could not resolve the treasury/gas-station addresses yet (will retry each cycle)"),
 		}
-		loop {
-			if let Err(err) = self.sweep_once().await {
-				warn!("sweep: cycle failed, retrying next poll: {err}");
-			}
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("sweep: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(Duration::from_secs(self.config.poll_secs)) => {}
-			}
-		}
+		rails::poll(
+			&shutdown,
+			Duration::from_secs(self.config.poll_secs),
+			|| self.sweep_once(),
+			|err| warn!("sweep: cycle failed, retrying next poll: {err}"),
+		)
+		.await;
+		info!("sweep: shutdown requested — stopping");
 	}
 
 	async fn sweep_once(&self) -> Result<(), SweepError> {
-		let treasury = self.address(&self.treasury, Uuid::nil()).await?;
-		let gas_station = self.address(&self.gas_station, GAS_STATION).await?;
+		let (treasury, gas_station) = self.system_wallets().await?;
 		for (user_id, address) in rails::deposit_addresses(&self.pool, self.network.as_str()).await? {
 			// Never sweep a system wallet into itself (they aren't normally in this table, but
 			// guard anyway — a self-transfer would burn gas for nothing). EVM hex is
@@ -374,8 +369,8 @@ impl Sweep {
 		}
 	}
 
-	async fn address(&self, cell: &OnceCell<String>, id: Uuid) -> Result<String, SweepError> {
-		rails::address(cell, &self.signer, self.service_token.as_ref(), self.network.as_str(), id).await
+	async fn system_wallets(&self) -> Result<(String, String), SweepError> {
+		rails::system_wallets(&self.treasury, &self.gas_station, &self.signer, self.service_token.as_ref(), self.network.as_str()).await
 	}
 }
 

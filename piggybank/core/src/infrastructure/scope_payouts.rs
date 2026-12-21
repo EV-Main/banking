@@ -340,28 +340,13 @@ async fn redrive_one(pool: &PgPool, id: Uuid) -> Result<bool, DomainError> {
 /// one that did post answers `Exists` and is only stamped `posted`. Returns how many it
 /// re-enqueued.
 pub async fn redrive_stale_payouts(pool: &PgPool, older_than: Duration) -> Result<usize, sqlx::Error> {
-	let stale: Vec<Uuid> = sqlx::query_scalar(
-		"SELECT p.id FROM scope_payouts p WHERE p.state = 'pending' AND p.updated_at < now() - make_interval(secs => $1) \
-		 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.dispatched_at IS NULL AND o.aggregate_id = p.id) ORDER BY p.updated_at LIMIT 100",
-	)
-	.bind(older_than.as_secs_f64())
-	.fetch_all(pool)
-	.await?;
-	let mut redriven = 0;
-	for id in stale {
-		match redrive_one(pool, id).await {
-			Ok(true) => redriven += 1,
-			Ok(false) => {}
-			// One unreadable row must not stop the others; it waits its turn again.
-			Err(err) => {
-				tracing::warn!(payout_id = %id, "reaper: could not replay a pending scope payout: {err}");
-				if let Err(err) = sqlx::query("UPDATE scope_payouts SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
-					tracing::warn!(payout_id = %id, "reaper: could not push the unreplayable scope payout back in the queue: {err}");
-				}
-			}
+	super::reaper::redrive_stale(pool, older_than, "scope_payouts", "state", redrive_one, async |id, err| {
+		tracing::warn!(payout_id = %id, "reaper: could not replay a pending scope payout: {err}");
+		if let Err(err) = sqlx::query("UPDATE scope_payouts SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
+			tracing::warn!(payout_id = %id, "reaper: could not push the unreplayable scope payout back in the queue: {err}");
 		}
-	}
-	Ok(redriven)
+	})
+	.await
 }
 
 /// Scope money recorded and not yet on the ledger for longer than `older_than`: `pending`

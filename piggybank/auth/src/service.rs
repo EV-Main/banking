@@ -329,6 +329,7 @@ impl AuthServiceRpc for AuthGrpc {
 				ip: s.ip,
 				created_at: s.created_at as i64,
 				last_seen: s.last_seen as i64,
+				cli: false, // CLI sessions are concierge's (`/auth/cli`); this service issues none
 			})
 			.collect();
 		Ok(Response::new(ListSessionsResponse { sessions }))

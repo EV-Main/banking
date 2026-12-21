@@ -476,20 +476,13 @@ async fn redrive_one(pool: &PgPool, id: Uuid) -> Result<bool, DomainError> {
 /// invoice and the attempt's version, so a payment that did post answers `Exists` and is
 /// stamped `posted`. Returns how many it re-enqueued.
 pub async fn redrive_stale_payments(pool: &PgPool, older_than: std::time::Duration) -> Result<usize, sqlx::Error> {
-	let stale: Vec<Uuid> = sqlx::query_scalar(
-		"SELECT i.id FROM scope_invoices i WHERE i.ledger_state = 'pending' AND i.updated_at < now() - make_interval(secs => $1) \
-		 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.dispatched_at IS NULL AND o.aggregate_id = i.id) ORDER BY i.updated_at LIMIT 100",
+	super::reaper::redrive_stale(
+		pool,
+		older_than,
+		"scope_invoices",
+		"ledger_state",
+		redrive_one,
+		async |id, err| tracing::warn!(invoice_id = %id, "reaper: could not replay a pending invoice payment: {err}"),
 	)
-	.bind(older_than.as_secs_f64())
-	.fetch_all(pool)
-	.await?;
-	let mut redriven = 0;
-	for id in stale {
-		match redrive_one(pool, id).await {
-			Ok(true) => redriven += 1,
-			Ok(false) => {}
-			Err(err) => tracing::warn!(invoice_id = %id, "reaper: could not replay a pending invoice payment: {err}"),
-		}
-	}
-	Ok(redriven)
+	.await
 }

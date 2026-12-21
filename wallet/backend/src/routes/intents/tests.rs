@@ -225,6 +225,18 @@ impl Hub {
 			Ok(())
 		}
 	}
+
+	fn open<R>(&self, request: R, idempotency_key: fn(&R) -> &str, opened: fn(&mut Seen) -> &mut Vec<R>) -> Result<(), Status> {
+		{
+			let mut seen = self.seen.lock().unwrap();
+			seen.keys_sent.push(idempotency_key(&request).to_owned());
+			let opened = opened(&mut seen);
+			if !opened.iter().any(|first| idempotency_key(first) == idempotency_key(&request)) {
+				opened.push(request);
+			}
+		}
+		self.answer()
+	}
 }
 
 impl Default for Hub {
@@ -361,14 +373,7 @@ impl bk::compartment_service_server::CompartmentService for Hub {
 			state: "pending".into(),
 			..Default::default()
 		};
-		{
-			let mut seen = self.seen.lock().unwrap();
-			seen.keys_sent.push(request.idempotency_key.clone());
-			if !seen.moves.iter().any(|first| first.idempotency_key == request.idempotency_key) {
-				seen.moves.push(request);
-			}
-		}
-		self.answer()?;
+		self.open(request, |request| &request.idempotency_key, |seen| &mut seen.moves)?;
 		Ok(GrpcResponse::new(reply))
 	}
 
@@ -444,14 +449,7 @@ impl bk::wallet_service_server::WalletService for Hub {
 			state: "queued".into(),
 			..Default::default()
 		};
-		{
-			let mut seen = self.seen.lock().unwrap();
-			seen.keys_sent.push(request.idempotency_key.clone());
-			if !seen.withdrawals.iter().any(|first| first.idempotency_key == request.idempotency_key) {
-				seen.withdrawals.push(request);
-			}
-		}
-		self.answer()?;
+		self.open(request, |request| &request.idempotency_key, |seen| &mut seen.withdrawals)?;
 		Ok(GrpcResponse::new(reply))
 	}
 

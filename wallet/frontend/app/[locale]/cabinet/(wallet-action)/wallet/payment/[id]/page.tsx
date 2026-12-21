@@ -10,8 +10,6 @@ import { PaymentConfirmView } from "@/views/wallet/ui/payment-confirm-view";
 // `/cabinet/wallet/action/payment/<id>`; the proxy redirects those here. The route gate sends a
 // guest to sign in first. Nothing about the payment is read from the URL but its id: the terms are the
 // server's, shown back before anything can be approved.
-export const dynamic = "force-dynamic";
-
 export default async function PaymentConfirmPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const locale = await currentLocale();

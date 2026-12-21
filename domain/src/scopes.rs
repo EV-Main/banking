@@ -196,7 +196,8 @@ impl From<Compartment> for String {
 
 /// A scope's lifecycle, as concierge announces it. Credits and reads go on in every state;
 /// what a state stops is new money going IN.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 pub enum ScopeState {
 	Active,
 	/// Takes no new money in (`scope_frozen`); users may still move their money out.
@@ -208,20 +209,11 @@ pub enum ScopeState {
 
 impl ScopeState {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Active => "active",
-			Self::Frozen => "frozen",
-			Self::Closed => "closed",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"active" => Ok(Self::Active),
-			"frozen" => Ok(Self::Frozen),
-			"closed" => Ok(Self::Closed),
-			other => Err(DomainError::Validation(format!("unknown scope state: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown scope state: {raw}")))
 	}
 
 	/// The refusal a move INTO a scope in this state meets, if any.
@@ -260,7 +252,8 @@ pub struct ScopePolicy {
 /// Where a recorded move stands. `Posted` and `Failed` are terminal: a failed move is
 /// never executed later — not by a redelivery, not by an operator's unpark — because the
 /// user's intent was refused, and acting on it later would be acting without it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 pub enum MoveState {
 	/// Recorded; the relay has not posted it yet.
 	Pending,
@@ -272,20 +265,11 @@ pub enum MoveState {
 
 impl MoveState {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Pending => "pending",
-			Self::Posted => "posted",
-			Self::Failed => "failed",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"pending" => Ok(Self::Pending),
-			"posted" => Ok(Self::Posted),
-			"failed" => Ok(Self::Failed),
-			other => Err(DomainError::Validation(format!("unknown move state: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown move state: {raw}")))
 	}
 }
 

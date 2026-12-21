@@ -87,30 +87,7 @@ export function errorMessage(error: unknown, t: Translate): string {
   return t("err.requestFailed", "Something went wrong on our side. Please try again.");
 }
 
-/**
- * Every code a {@link RequestError} may carry. Closed, so each one is a literal `t()` the
- * catalogue extractor can read — a code minted outside this list is a type error, not a
- * raw key on screen.
- */
-export type ErrorCode =
-  | "err.authNotConfigured"
-  | "err.csrf"
-  | "err.forbidden"
-  | "err.kycSelf"
-  | "err.kycStartFailed"
-  | "err.kycThrottled"
-  | "err.kycUnavailable"
-  | "err.network"
-  | "err.notFound"
-  | "err.rateLimited"
-  | "err.requestFailed"
-  | "err.serverUnavailable"
-  | "err.sessionExpired"
-  | "err.unauthenticated"
-  | "err.unparkDeclined"
-  | "err.verificationRequired";
-
-const errorWords = (t: Translate): Record<ErrorCode, string> => ({
+const errorWords = (t: Translate) => ({
   "err.authNotConfigured": t("err.authNotConfigured", "Sign-in is unavailable right now. Please try again shortly."),
   "err.csrf": t("err.csrf", "This page went stale. Reload it and try again."),
   "err.forbidden": t("err.forbidden", "You don't have access to this."),
@@ -128,6 +105,13 @@ const errorWords = (t: Translate): Record<ErrorCode, string> => ({
   "err.unparkDeclined": t("err.unparkDeclined", "The hub declined the unpark."),
   "err.verificationRequired": t("err.verificationRequired", "Verify your identity to continue."),
 });
+
+/**
+ * Every code a {@link RequestError} may carry. Closed, so each one is a literal `t()` the
+ * catalogue extractor can read — a code minted outside this list is a type error, not a
+ * raw key on screen.
+ */
+export type ErrorCode = keyof ReturnType<typeof errorWords>;
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
 

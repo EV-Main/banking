@@ -173,52 +173,10 @@ pub struct Rails {
 }
 impl Rails {
 	pub fn from_env() -> color_eyre::Result<Self> {
-		// The on-chain seams run only when BSC_RPC_URL is set (the endpoint must support
-		// eth_getLogs for deposit scanning). Everything else has a sensible default —
-		// mainnet USDT, 15 confs.
-		let bsc = match env::var("BSC_RPC_URL").ok().filter(|s| !s.is_empty()) {
-			Some(rpc_url) => Some(EvmConfig {
-				network: Network::Bep20,
-				rpc_url,
-				usdt_contract: env::var("BSC_USDT_CONTRACT")
-					.ok()
-					.filter(|s| !s.is_empty())
-					.unwrap_or_else(|| "0x55d398326f99059fF775485246999027B3197955".to_string()),
-				confirmations: parse_opt("BSC_CONFIRMATIONS")?.unwrap_or(Network::Bep20.min_confirmations() as u64),
-				poll_secs: parse_opt("BSC_POLL_SECS")?.unwrap_or(12),
-				start_block: parse_opt("BSC_DEPOSIT_START_BLOCK")?,
-				max_block_range: parse_opt("BSC_MAX_BLOCK_RANGE")?.unwrap_or(500),
-				logs_rpc_url: env::var("BSC_LOGS_RPC_URL").ok().filter(|s| !s.is_empty()),
-				chain_id: parse_opt("BSC_CHAIN_ID")?.unwrap_or(56),
-				gas_limit: parse_opt("BSC_GAS_LIMIT")?.unwrap_or(100_000),
-				max_gas_price_gwei: parse_opt("BSC_MAX_GAS_PRICE_GWEI")?.unwrap_or(100),
-			}),
-			None => None,
-		};
+		let bsc = evm_from_env(Network::Bep20)?;
 		// Polygon PoS — the SECOND EVM rail, sharing every EVM seam with BSC (deposit watcher,
-		// withdrawal watcher, custody, sweep) via `EvmConfig` + `Network::Polygon`. Runs only when
-		// POLYGON_RPC_URL is set (an `eth_getLogs`-capable endpoint), the same no-op-when-unconfigured
-		// stance as BSC. Defaults: mainnet native USDT (6-dp, unlike BSC 18-dp), chain-id 137, 128
-		// confirmations (Polygon probabilistic-finality reorgs run deeper than BSC).
-		let polygon = match env::var("POLYGON_RPC_URL").ok().filter(|s| !s.is_empty()) {
-			Some(rpc_url) => Some(EvmConfig {
-				network: Network::Polygon,
-				rpc_url,
-				usdt_contract: env::var("POLYGON_USDT_CONTRACT")
-					.ok()
-					.filter(|s| !s.is_empty())
-					.unwrap_or_else(|| "0xc2132D05D31c914a87C6611C10748AEb04B58e8F".to_string()),
-				confirmations: parse_opt("POLYGON_CONFIRMATIONS")?.unwrap_or(Network::Polygon.min_confirmations() as u64),
-				poll_secs: parse_opt("POLYGON_POLL_SECS")?.unwrap_or(6),
-				start_block: parse_opt("POLYGON_DEPOSIT_START_BLOCK")?,
-				max_block_range: parse_opt("POLYGON_MAX_BLOCK_RANGE")?.unwrap_or(500),
-				logs_rpc_url: env::var("POLYGON_LOGS_RPC_URL").ok().filter(|s| !s.is_empty()),
-				chain_id: parse_opt("POLYGON_CHAIN_ID")?.unwrap_or(137),
-				gas_limit: parse_opt("POLYGON_GAS_LIMIT")?.unwrap_or(100_000),
-				max_gas_price_gwei: parse_opt("POLYGON_MAX_GAS_PRICE_GWEI")?.unwrap_or(5_000),
-			}),
-			None => None,
-		};
+		// withdrawal watcher, custody, sweep) via `EvmConfig` + `Network::Polygon`.
+		let polygon = evm_from_env(Network::Polygon)?;
 		// TRC20 is FROZEN pending an energy-staking gas model — see EV-invest/banking#31. Burning
 		// TRX per transfer (~15-30 TRX ≈ $2-5) loses money against the flat withdrawal fee, so the
 		// whole rail is off: forcing `tron = None` here (regardless of TRON_RPC_URL) disables the
@@ -1043,6 +1001,33 @@ fn bool_env(key: &str, default: bool) -> bool {
 		Some(v) => v == "true" || v == "1",
 		None => default,
 	}
+}
+
+/// An EVM rail, run only when `<PREFIX>_RPC_URL` is set to an `eth_getLogs`-capable endpoint.
+fn evm_from_env(network: Network) -> color_eyre::Result<Option<EvmConfig>> {
+	let (prefix, usdt_contract, poll_secs, chain_id, max_gas_price_gwei) = match network {
+		Network::Bep20 => ("BSC", "0x55d398326f99059fF775485246999027B3197955", 12, 56, 100),
+		Network::Polygon => ("POLYGON", "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", 6, 137, 5_000), // native USDT is 6-dp, unlike BSC's 18
+		Network::Trc20 | Network::Ton => panic!("{network:?} is not an EVM rail"),
+	};
+	let key = |name: &str| format!("{prefix}_{name}");
+	let var = |name: &str| env::var(key(name)).ok().filter(|s| !s.is_empty());
+	let Some(rpc_url) = var("RPC_URL") else {
+		return Ok(None);
+	};
+	Ok(Some(EvmConfig {
+		network,
+		rpc_url,
+		usdt_contract: var("USDT_CONTRACT").unwrap_or_else(|| usdt_contract.to_string()),
+		confirmations: parse_opt(&key("CONFIRMATIONS"))?.unwrap_or(network.min_confirmations() as u64),
+		poll_secs: parse_opt(&key("POLL_SECS"))?.unwrap_or(poll_secs),
+		start_block: parse_opt(&key("DEPOSIT_START_BLOCK"))?,
+		max_block_range: parse_opt(&key("MAX_BLOCK_RANGE"))?.unwrap_or(500),
+		logs_rpc_url: var("LOGS_RPC_URL"),
+		chain_id: parse_opt(&key("CHAIN_ID"))?.unwrap_or(chain_id),
+		gas_limit: parse_opt(&key("GAS_LIMIT"))?.unwrap_or(100_000),
+		max_gas_price_gwei: parse_opt(&key("MAX_GAS_PRICE_GWEI"))?.unwrap_or(max_gas_price_gwei),
+	}))
 }
 
 /// Parse an optional env var that, when present and non-empty, must be a valid `T`.

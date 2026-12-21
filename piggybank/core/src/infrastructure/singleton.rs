@@ -12,7 +12,10 @@
 //! connection returns it to the pool still holding the lock — which is why the callers here
 //! `close()` rather than drop when they mean to release it.
 
+use std::time::Duration;
+
 use sqlx::{PgPool, Postgres, pool::PoolConnection};
+use tokio_util::sync::CancellationToken;
 
 /// `pg_advisory_lock` keys. Arbitrary but STABLE constants: only stability matters, and
 /// changing one would let two cohorts run concurrently across a deploy that mixed old and
@@ -34,6 +37,28 @@ pub async fn acquire(pool: &PgPool, key: i64) -> Result<PoolConnection<Postgres>
 	let mut conn = pool.acquire().await?;
 	sqlx::query("SELECT pg_advisory_lock($1)").bind(key).execute(conn.as_mut()).await?;
 	Ok(conn)
+}
+
+/// [`acquire`], retried with a doubling backoff until it holds; `None` once `shutdown` fires first.
+/// `failed` hears each failed attempt and the wait before the next, so the worker logs it as its own.
+pub(super) async fn acquire_until(pool: &PgPool, key: i64, shutdown: &CancellationToken, failed: impl Fn(sqlx::Error, Duration)) -> Option<PoolConnection<Postgres>> {
+	const MAX_BACKOFF: Duration = Duration::from_secs(30);
+	let mut backoff = Duration::from_millis(500);
+	loop {
+		tokio::select! {
+			biased;
+			() = shutdown.cancelled() => return None,
+			lock = acquire(pool, key) => match lock {
+				Ok(lock) => return Some(lock),
+				Err(err) => failed(err, backoff),
+			},
+		}
+		tokio::select! {
+			() = shutdown.cancelled() => return None,
+			() = tokio::time::sleep(backoff) => {},
+		}
+		backoff = backoff.saturating_mul(2).min(MAX_BACKOFF);
+	}
 }
 
 /// Non-blocking sibling of [`acquire`]: take the lock if it is free, else `None`. Used by

@@ -103,27 +103,22 @@ impl TonSweep {
 			poll_secs = self.config.poll_secs,
 			"ton sweep: consolidating jetton deposits into the treasury"
 		);
-		match (self.address(&self.treasury, Uuid::nil()).await, self.address(&self.gas_station, GAS_STATION).await) {
-			(Ok(treasury), Ok(gas_station)) => info!(%treasury, %gas_station, "ton sweep: fund the gas station with TON — it pays gas to sweep user USDT into the treasury"),
+		match self.system_wallets().await {
+			Ok((treasury, gas_station)) => info!(%treasury, %gas_station, "ton sweep: fund the gas station with TON — it pays gas to sweep user USDT into the treasury"),
 			_ => warn!("ton sweep: could not resolve the treasury/gas-station addresses yet (will retry each cycle)"),
 		}
-		loop {
-			if let Err(err) = self.sweep_once().await {
-				warn!("ton sweep: cycle failed, retrying next poll: {err}");
-			}
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("ton sweep: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(Duration::from_secs(self.config.poll_secs)) => {}
-			}
-		}
+		rails::poll(
+			&shutdown,
+			Duration::from_secs(self.config.poll_secs),
+			|| self.sweep_once(),
+			|err| warn!("ton sweep: cycle failed, retrying next poll: {err}"),
+		)
+		.await;
+		info!("ton sweep: shutdown requested — stopping");
 	}
 
 	async fn sweep_once(&self) -> Result<(), SweepError> {
-		let treasury = self.address(&self.treasury, Uuid::nil()).await?;
-		let gas_station = self.address(&self.gas_station, GAS_STATION).await?;
+		let (treasury, gas_station) = self.system_wallets().await?;
 		for (user_id, address) in rails::deposit_addresses(&self.pool, "ton").await? {
 			// TON base64 is case-insensitive, so a system wallet is matched case-folded.
 			if address.eq_ignore_ascii_case(&treasury) || address.eq_ignore_ascii_case(&gas_station) {
@@ -344,8 +339,8 @@ impl TonSweep {
 		}
 	}
 
-	async fn address(&self, cell: &OnceCell<String>, id: Uuid) -> Result<String, SweepError> {
-		rails::address(cell, &self.signer, self.service_token.as_ref(), "ton", id).await
+	async fn system_wallets(&self) -> Result<(String, String), SweepError> {
+		rails::system_wallets(&self.treasury, &self.gas_station, &self.signer, self.service_token.as_ref(), "ton").await
 	}
 }
 

@@ -81,27 +81,22 @@ impl TronSweep {
 			poll_secs = self.config.poll_secs,
 			"tron sweep: consolidating TRC20 deposits into the treasury"
 		);
-		match (self.address(&self.treasury, Uuid::nil()).await, self.address(&self.gas_station, GAS_STATION).await) {
-			(Ok(treasury), Ok(gas_station)) => info!(%treasury, %gas_station, "tron sweep: fund the gas station with TRX — it pays the fee to sweep user USDT into the treasury"),
+		match self.system_wallets().await {
+			Ok((treasury, gas_station)) => info!(%treasury, %gas_station, "tron sweep: fund the gas station with TRX — it pays the fee to sweep user USDT into the treasury"),
 			_ => warn!("tron sweep: could not resolve the treasury/gas-station addresses yet (will retry each cycle)"),
 		}
-		loop {
-			if let Err(err) = self.sweep_once().await {
-				warn!("tron sweep: cycle failed, retrying next poll: {err}");
-			}
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("tron sweep: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(Duration::from_secs(self.config.poll_secs)) => {}
-			}
-		}
+		rails::poll(
+			&shutdown,
+			Duration::from_secs(self.config.poll_secs),
+			|| self.sweep_once(),
+			|err| warn!("tron sweep: cycle failed, retrying next poll: {err}"),
+		)
+		.await;
+		info!("tron sweep: shutdown requested — stopping");
 	}
 
 	async fn sweep_once(&self) -> Result<(), SweepError> {
-		let treasury = self.address(&self.treasury, Uuid::nil()).await?;
-		let gas_station = self.address(&self.gas_station, GAS_STATION).await?;
+		let (treasury, gas_station) = self.system_wallets().await?;
 		for (user_id, address) in rails::deposit_addresses(&self.pool, "trc20").await? {
 			// Tron base58 is case-SENSITIVE — matched exactly, never case-folded.
 			if address == treasury || address == gas_station {
@@ -272,8 +267,8 @@ impl TronSweep {
 		}
 	}
 
-	async fn address(&self, cell: &OnceCell<String>, id: Uuid) -> Result<String, SweepError> {
-		rails::address(cell, &self.signer, self.service_token.as_ref(), "trc20", id).await
+	async fn system_wallets(&self) -> Result<(String, String), SweepError> {
+		rails::system_wallets(&self.treasury, &self.gas_station, &self.signer, self.service_token.as_ref(), "trc20").await
 	}
 
 	/// True if `select` last fired for `address` within `grace_secs` — a best-effort in-memory

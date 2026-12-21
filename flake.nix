@@ -85,8 +85,22 @@
                 "rust-doc"
                 "rust-clippy"
                 "sdk-lint" # sdk/ has no eslint config
+                "code-duplication" # re-added below with its exclusions
               ];
-              augment = [ rustClippy ];
+              # translations of each other by design (rails.rs: a log target per rail); the mains' init_tracing awaits an `ev::otel` one
+              augment = [
+                rustClippy
+                {
+                  name = "code-duplication";
+                  args.excludePatterns = [
+                    "piggybank/core/src/infrastructure/t{on,ron}_sweep.rs"
+                    "piggybank/core/src/infrastructure/t{on,ron}_withdrawal_watcher.rs"
+                    "piggybank/core/src/main.rs"
+                    "wallet/backend/src/main.rs"
+                    "wallet/frontend/features/wallet-mfe/ui/{mandate,pay-invoice}-button.tsx" # the i18n extractor reads literal t() calls, so each button spells its own
+                  ];
+                }
+              ];
             };
           };
           lfs = true;
