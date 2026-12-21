@@ -413,7 +413,8 @@ fn is_format(c: char) -> bool {
 }
 
 /// Why money moves between scope accounts without an approval (`TransferReason`).
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferReason {
 	/// Fees collected from the caller's account into the scope's `fee` collector.
@@ -427,20 +428,11 @@ pub enum TransferReason {
 
 impl TransferReason {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::FeeSweep => "fee_sweep",
-			Self::Approved => "approved",
-			Self::FeeRoute => "fee_route",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"fee_sweep" => Ok(Self::FeeSweep),
-			"approved" => Ok(Self::Approved),
-			"fee_route" => Ok(Self::FeeRoute),
-			other => Err(DomainError::Validation(format!("unknown transfer reason: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown transfer reason: {raw}")))
 	}
 }
 
@@ -737,7 +729,8 @@ pub type HoldId = Id<HoldTag>;
 pub struct HoldTag;
 
 /// Where a hold stands (`HoldState` on the wire).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 pub enum HoldState {
 	/// Holding what is left; may be captured or voided.
 	Active,
@@ -752,22 +745,11 @@ pub enum HoldState {
 
 impl HoldState {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Active => "active",
-			Self::Captured => "captured",
-			Self::Voided => "voided",
-			Self::Expired => "expired",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"active" => Ok(Self::Active),
-			"captured" => Ok(Self::Captured),
-			"voided" => Ok(Self::Voided),
-			"expired" => Ok(Self::Expired),
-			other => Err(DomainError::Validation(format!("unknown hold state: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown hold state: {raw}")))
 	}
 }
 

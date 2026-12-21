@@ -101,7 +101,8 @@ pub fn max_line(lines: &[RequestedLine]) -> Usdt {
 /// Why money leaves a scope account for users' compartments (`PayoutReason`). The first three
 /// are a client's automatic reasons; [`Self::Approved`] is banking executing an approved
 /// `RequestPayout`, never something a client may name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 pub enum PayoutReason {
 	Redemption,
 	Book,
@@ -111,22 +112,11 @@ pub enum PayoutReason {
 
 impl PayoutReason {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Redemption => "redemption",
-			Self::Book => "book",
-			Self::FeeRebate => "fee_rebate",
-			Self::Approved => "approved",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"redemption" => Ok(Self::Redemption),
-			"book" => Ok(Self::Book),
-			"fee_rebate" => Ok(Self::FeeRebate),
-			"approved" => Ok(Self::Approved),
-			other => Err(DomainError::Validation(format!("unknown payout reason: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown payout reason: {raw}")))
 	}
 }
 
@@ -335,40 +325,36 @@ impl ScopePolicy {
 
 /// What a `bank:*` approval is about (`ApprovalKindSpec.name`): banking is its only proposer
 /// and executor.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(const_into_str)]
 pub enum OperationKind {
 	/// A payout to users the client asked for — discretionary, a distribution, or past the
 	/// automatic ceilings.
+	#[strum(serialize = "bank:scope_payout")]
 	ScopePayout,
 	/// Between two accounts of one scope.
+	#[strum(serialize = "bank:account_transfer")]
 	AccountTransfer,
 	/// Into another scope; the platform owners always decide it.
+	#[strum(serialize = "bank:scope_transfer")]
 	ScopeTransfer,
 }
 
 impl OperationKind {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::ScopePayout => "bank:scope_payout",
-			Self::AccountTransfer => "bank:account_transfer",
-			Self::ScopeTransfer => "bank:scope_transfer",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"bank:scope_payout" => Ok(Self::ScopePayout),
-			"bank:account_transfer" => Ok(Self::AccountTransfer),
-			"bank:scope_transfer" => Ok(Self::ScopeTransfer),
-			other => Err(DomainError::Validation(format!("unknown operation kind: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown operation kind: {raw}")))
 	}
 }
 
 /// Where a requested operation stands (`PendingOperationState`). Every state but
 /// [`Self::AwaitingApproval`] is terminal: an operation is executed at most once, and a
 /// rejected or failed one is never carried out later — a retry is a new request.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 pub enum OperationState {
 	AwaitingApproval,
 	Executed,
@@ -378,22 +364,11 @@ pub enum OperationState {
 
 impl OperationState {
 	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::AwaitingApproval => "awaiting_approval",
-			Self::Executed => "executed",
-			Self::Rejected => "rejected",
-			Self::Failed => "failed",
-		}
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"awaiting_approval" => Ok(Self::AwaitingApproval),
-			"executed" => Ok(Self::Executed),
-			"rejected" => Ok(Self::Rejected),
-			"failed" => Ok(Self::Failed),
-			other => Err(DomainError::Validation(format!("unknown operation state: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown operation state: {raw}")))
 	}
 }
 

@@ -23,7 +23,7 @@
 //!     deposit wallets with the native coin, so it signs **native transfers only**, the
 //!     destination must be an address the signer itself holds a key for on that network
 //!     (again derived from `wallet_secrets`, not configured), and the drip is capped by
-//!     [`GasTopupCaps`].
+//!     [`RailCaps::GAS_TOPUP`].
 //!   - **Treasury** (`Uuid::nil()`): the one class with an arbitrary destination — user
 //!     withdrawals — and so the one where the amount controls live:
 //!       - a **pinned token** ([`TokenPins`], `SIGNER_USDT_CONTRACT_{BEP20,POLYGON,TRC20}`,
@@ -88,9 +88,9 @@
 //!     they say nothing about the native coin a transaction burns as fee. Without this gate a
 //!     forged request moving 1 USDT with an absurd `gas_price` would hand the whole native
 //!     balance to the miner;
-//!   - the **gas top-up cap** ([`GasTopupCaps`]) — a ceiling on the native amount one
+//!   - the **gas top-up cap** ([`RailCaps::GAS_TOPUP`]) — a ceiling on the native amount one
 //!     gas-station drip may carry;
-//!   - the **native spend window** ([`NativeSpendWindow`]) — a ceiling on the native coin a
+//!   - the **native spend window** ([`RailCaps::NATIVE_SPEND_PER_HOUR`]) — a ceiling on the native coin a
 //!     `(wallet, network)` may commit to over a sliding hour, counted in the signer's own
 //!     database ([`crate::native_spend`]) before each signature. The two ceilings above are
 //!     per signature; nothing else bounds how many signatures a compromised hub asks for, and
@@ -179,14 +179,14 @@ pub struct SignerPolicy {
 	/// The always-on ceiling on the fee side of every signed transaction.
 	fee_budget: FeeBudget,
 	/// The always-on ceiling on the native amount one gas-station drip may carry.
-	gas_topup: GasTopupCaps,
+	gas_topup: RailCaps,
 	/// The token contract a treasury token transfer must name, per rail.
 	token_pins: TokenPins,
 	/// `Some` only when an operator opted in to native transfers FROM the treasury; carries
 	/// the per-rail ceilings. `None` ⇒ every such transfer is refused.
 	treasury_native: Option<TreasuryNativeCaps>,
 	/// The always-on ceiling on native spend per `(wallet, network)` over [`SPEND_WINDOW`].
-	native_spend: NativeSpendWindow,
+	native_spend: RailCaps,
 	/// Whether the Tron handlers sign at all (`SIGNER_TRON_SIGNING_ENABLED`, default off).
 	tron_signing_enabled: bool,
 }
@@ -200,64 +200,80 @@ impl Default for SignerPolicy {
 			treasury_native_allowlist: Vec::new(),
 			ton_treasury_jetton_wallet: None,
 			fee_budget: FeeBudget::default(),
-			gas_topup: GasTopupCaps::default(),
+			gas_topup: RailCaps::GAS_TOPUP,
 			token_pins: TokenPins::default(),
 			treasury_native: None,
-			native_spend: NativeSpendWindow::default(),
+			native_spend: RailCaps::NATIVE_SPEND_PER_HOUR,
 			tron_signing_enabled: false,
 		}
 	}
 }
 
-/// The sliding window every ledger ceiling — [`NativeSpendWindow`] and the treasury USDT
+/// The sliding window every ledger ceiling — [`RailCaps::NATIVE_SPEND_PER_HOUR`] and the treasury USDT
 /// window — is measured over.
 pub const SPEND_WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// Ceilings on the native coin one `(wallet, network)` may commit to per sliding hour, in
-/// base units (`SIGNER_MAX_NATIVE_SPEND_PER_HOUR_{BEP20,POLYGON,TRC20,TON}`).
-///
-/// Sized as the largest single-signature native spend the other two ceilings admit, times a
-/// generous count of honest signatures per hour — the busiest wallet is the gas station,
-/// which may drip to tens of fresh deposit addresses in one sweep cycle:
-///   - BEP20: a drip is at most 0.05 BNB ([`GasTopupCaps`]) + 0.01 BNB fee ([`FeeBudget`])
-///     = 0.06 BNB; a sweep or payout at most 0.01 BNB. Cap 1e18 wei (1 BNB): ~16 ceiling
-///     drips, or ~100 ceiling sweeps — while an honest hour at normal gas is ~0.1 BNB.
-///   - Polygon: a drip at most 2 POL + 0.5 POL; a sweep at most 0.5 POL. Cap 5e19 wei
-///     (50 POL): 20 ceiling drips or 100 ceiling sweeps.
-///   - Tron: a TRC20 signature burns up to `fee_limit` 100 TRX; a drip 50 TRX. Cap 2e9 SUN
-///     (2_000 TRX): 20 ceiling sweeps or 40 drips.
-///   - TON: a jetton send attaches 0.1 TON; a drip 0.2 TON. Cap 5e9 nanoton (5 TON): 25
-///     ceiling drips or 50 sweeps.
-///
-/// Each is per wallet, so the treasury, the gas station and every deposit wallet get their
-/// own hour; an operator sizing the gas float tighter lowers the matching variable.
+/// A ceiling per rail, in the rail's base units (wei / wei / SUN / nanoton).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NativeSpendWindow {
+pub struct RailCaps {
 	bep20_wei: u128,
 	polygon_wei: u128,
 	trc20_sun: u128,
 	ton_nano: u128,
 }
 
-impl Default for NativeSpendWindow {
-	fn default() -> Self {
-		Self {
-			bep20_wei: 1_000_000_000_000_000_000,
-			polygon_wei: 50_000_000_000_000_000_000,
-			trc20_sun: 2_000_000_000,
-			ton_nano: 5_000_000_000,
-		}
-	}
-}
+impl RailCaps {
+	/// Ceilings on the native amount one gas-station drip may carry, per rail, in the rail's
+	/// base units (wei / wei / SUN / nanoton).
+	///
+	/// Sized from what an honest hub sends at the signer's OWN fee-budget ceilings, with headroom
+	/// so the two gates never disagree on a legitimate top-up; an operator may raise one via
+	/// `SIGNER_MAX_GAS_TOPUP_{BEP20,POLYGON,TRC20,TON}`:
+	///   - EVM: a drip is `max(gas_price × gas_limit × gas_drop_multiple, min_gas_drop_wei)` —
+	///     `SweepConfig` defaults 3 and 3e14 — so at the fee budget's ceilings (100 gwei /
+	///     5_000 gwei × 100_000 gas) the largest honest drip is 0.03 BNB / 1.5 POL. Caps:
+	///     BEP20 5e16 wei (0.05 BNB), Polygon 2e18 wei (2 POL).
+	///   - Tron: a drip is the flat `TRON_SWEEP_MIN_TRX_DROP_SUN`, 30 TRX. Cap 5e7 SUN (50 TRX).
+	///   - TON: a drip is `max(TON_SWEEP_GAS_TOPUP_NANO, msg_value + 0.05 TON headroom)` — 0.15
+	///     TON at the fee budget's `msg_value` ceiling. Cap 2e8 nanoton (0.2 TON).
+	const GAS_TOPUP: Self = Self {
+		bep20_wei: 50_000_000_000_000_000,
+		polygon_wei: 2_000_000_000_000_000_000,
+		trc20_sun: 50_000_000,
+		ton_nano: 200_000_000,
+	};
+	/// Ceilings on the native coin one `(wallet, network)` may commit to per sliding hour, in
+	/// base units (`SIGNER_MAX_NATIVE_SPEND_PER_HOUR_{BEP20,POLYGON,TRC20,TON}`).
+	///
+	/// Sized as the largest single-signature native spend the other two ceilings admit, times a
+	/// generous count of honest signatures per hour — the busiest wallet is the gas station,
+	/// which may drip to tens of fresh deposit addresses in one sweep cycle:
+	///   - BEP20: a drip is at most 0.05 BNB ([`RailCaps::GAS_TOPUP`]) + 0.01 BNB fee ([`FeeBudget`])
+	///     = 0.06 BNB; a sweep or payout at most 0.01 BNB. Cap 1e18 wei (1 BNB): ~16 ceiling
+	///     drips, or ~100 ceiling sweeps — while an honest hour at normal gas is ~0.1 BNB.
+	///   - Polygon: a drip at most 2 POL + 0.5 POL; a sweep at most 0.5 POL. Cap 5e19 wei
+	///     (50 POL): 20 ceiling drips or 100 ceiling sweeps.
+	///   - Tron: a TRC20 signature burns up to `fee_limit` 100 TRX; a drip 50 TRX. Cap 2e9 SUN
+	///     (2_000 TRX): 20 ceiling sweeps or 40 drips.
+	///   - TON: a jetton send attaches 0.1 TON; a drip 0.2 TON. Cap 5e9 nanoton (5 TON): 25
+	///     ceiling drips or 50 sweeps.
+	///
+	/// Each is per wallet, so the treasury, the gas station and every deposit wallet get their
+	/// own hour; an operator sizing the gas float tighter lowers the matching variable.
+	const NATIVE_SPEND_PER_HOUR: Self = Self {
+		bep20_wei: 1_000_000_000_000_000_000,
+		polygon_wei: 50_000_000_000_000_000_000,
+		trc20_sun: 2_000_000_000,
+		ton_nano: 5_000_000_000,
+	};
 
-impl NativeSpendWindow {
-	fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> color_eyre::Result<Self> {
-		let defaults = Self::default();
+	/// `{prefix}_{BEP20,POLYGON,TRC20,TON}` from `lookup`, each unset one taken from `defaults`.
+	fn from_lookup(lookup: &impl Fn(&str) -> Option<String>, prefix: &str, defaults: Self) -> color_eyre::Result<Self> {
 		Ok(Self {
-			bep20_wei: env_cap(lookup, "SIGNER_MAX_NATIVE_SPEND_PER_HOUR_BEP20", defaults.bep20_wei)?,
-			polygon_wei: env_cap(lookup, "SIGNER_MAX_NATIVE_SPEND_PER_HOUR_POLYGON", defaults.polygon_wei)?,
-			trc20_sun: env_cap(lookup, "SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TRC20", defaults.trc20_sun)?,
-			ton_nano: env_cap(lookup, "SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TON", defaults.ton_nano)?,
+			bep20_wei: env_cap(lookup, &format!("{prefix}_BEP20"), defaults.bep20_wei)?,
+			polygon_wei: env_cap(lookup, &format!("{prefix}_POLYGON"), defaults.polygon_wei)?,
+			trc20_sun: env_cap(lookup, &format!("{prefix}_TRC20"), defaults.trc20_sun)?,
+			ton_nano: env_cap(lookup, &format!("{prefix}_TON"), defaults.ton_nano)?,
 		})
 	}
 
@@ -400,59 +416,6 @@ pub enum FeeQuote {
 	/// A TON jetton transfer: `msg_value` nanotons are attached to the internal message
 	/// (the gas budget), of which `forward_ton_amount` is forwarded to the recipient.
 	Ton { msg_value: u64, forward_ton_amount: u64 },
-}
-
-/// Ceilings on the native amount one gas-station drip may carry, per rail, in the rail's
-/// base units (wei / wei / SUN / nanoton).
-///
-/// Sized from what an honest hub sends at the signer's OWN fee-budget ceilings, with headroom
-/// so the two gates never disagree on a legitimate top-up; an operator may raise one via
-/// `SIGNER_MAX_GAS_TOPUP_{BEP20,POLYGON,TRC20,TON}`:
-///   - EVM: a drip is `max(gas_price × gas_limit × gas_drop_multiple, min_gas_drop_wei)` —
-///     `SweepConfig` defaults 3 and 3e14 — so at the fee budget's ceilings (100 gwei /
-///     5_000 gwei × 100_000 gas) the largest honest drip is 0.03 BNB / 1.5 POL. Caps:
-///     BEP20 5e16 wei (0.05 BNB), Polygon 2e18 wei (2 POL).
-///   - Tron: a drip is the flat `TRON_SWEEP_MIN_TRX_DROP_SUN`, 30 TRX. Cap 5e7 SUN (50 TRX).
-///   - TON: a drip is `max(TON_SWEEP_GAS_TOPUP_NANO, msg_value + 0.05 TON headroom)` — 0.15
-///     TON at the fee budget's `msg_value` ceiling. Cap 2e8 nanoton (0.2 TON).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GasTopupCaps {
-	bep20_wei: u128,
-	polygon_wei: u128,
-	trc20_sun: u128,
-	ton_nano: u128,
-}
-
-impl Default for GasTopupCaps {
-	fn default() -> Self {
-		Self {
-			bep20_wei: 50_000_000_000_000_000,
-			polygon_wei: 2_000_000_000_000_000_000,
-			trc20_sun: 50_000_000,
-			ton_nano: 200_000_000,
-		}
-	}
-}
-
-impl GasTopupCaps {
-	fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> color_eyre::Result<Self> {
-		let defaults = Self::default();
-		Ok(Self {
-			bep20_wei: env_cap(lookup, "SIGNER_MAX_GAS_TOPUP_BEP20", defaults.bep20_wei)?,
-			polygon_wei: env_cap(lookup, "SIGNER_MAX_GAS_TOPUP_POLYGON", defaults.polygon_wei)?,
-			trc20_sun: env_cap(lookup, "SIGNER_MAX_GAS_TOPUP_TRC20", defaults.trc20_sun)?,
-			ton_nano: env_cap(lookup, "SIGNER_MAX_GAS_TOPUP_TON", defaults.ton_nano)?,
-		})
-	}
-
-	fn cap(&self, network: Network) -> u128 {
-		match network {
-			Network::Bep20 => self.bep20_wei,
-			Network::Polygon => self.polygon_wei,
-			Network::Trc20 => self.trc20_sun,
-			Network::Ton => self.ton_nano,
-		}
-	}
 }
 
 impl FeeBudget {
@@ -679,7 +642,7 @@ impl SignerPolicy {
 			None => None,
 		};
 		let fee_budget = FeeBudget::from_lookup(lookup)?;
-		let gas_topup = GasTopupCaps::from_lookup(lookup)?;
+		let gas_topup = RailCaps::from_lookup(lookup, "SIGNER_MAX_GAS_TOPUP", RailCaps::GAS_TOPUP)?;
 		let token_pins = TokenPins::from_lookup(lookup)?;
 		let treasury_native = if env_flag(lookup, "SIGNER_ALLOW_TREASURY_NATIVE")? {
 			// Opting in without the two bounds is the exact hole the default closes; refuse to
@@ -697,7 +660,7 @@ impl SignerPolicy {
 		} else {
 			None
 		};
-		let native_spend = NativeSpendWindow::from_lookup(lookup)?;
+		let native_spend = RailCaps::from_lookup(lookup, "SIGNER_MAX_NATIVE_SPEND_PER_HOUR", RailCaps::NATIVE_SPEND_PER_HOUR)?;
 		let tron_signing_enabled = env_flag(lookup, "SIGNER_TRON_SIGNING_ENABLED")?;
 		Ok(Self {
 			max_transfer_usdt,
@@ -745,7 +708,7 @@ impl SignerPolicy {
 		&self.fee_budget
 	}
 
-	pub fn gas_topup(&self) -> &GasTopupCaps {
+	pub fn gas_topup(&self) -> &RailCaps {
 		&self.gas_topup
 	}
 
@@ -758,7 +721,7 @@ impl SignerPolicy {
 		self.treasury_native.as_ref()
 	}
 
-	pub fn native_spend(&self) -> &NativeSpendWindow {
+	pub fn native_spend(&self) -> &RailCaps {
 		&self.native_spend
 	}
 
@@ -954,7 +917,7 @@ impl SignerPolicy {
 	/// Enforce the top-up rule on a native transfer signed from the gas station: the
 	/// destination must be an address the signer itself holds a key for on `network`
 	/// (`held_address` is the active `wallet_secrets` row the caller found for `to_address`,
-	/// `None` when there is none), and the drip may not exceed the rail's [`GasTopupCaps`]
+	/// `None` when there is none), and the drip may not exceed the rail's [`RailCaps::GAS_TOPUP`]
 	/// ceiling.
 	pub fn check_gas_topup(&self, network: Network, to_address: &str, held_address: Option<&str>, amount: u128) -> Result<(), Status> {
 		match held_address {
@@ -1235,36 +1198,35 @@ mod tests {
 		assert_eq!(evm_native_spend(Network::Bep20, u128::MAX, 1, 1).unwrap_err().code(), Code::PermissionDenied);
 	}
 
+	fn rail_caps_come_from_env_and_refuse_zero(of: fn(&SignerPolicy) -> &RailCaps, defaults: RailCaps, env: [(&str, &str); 4], expected: RailCaps) {
+		assert_eq!(of(&SignerPolicy::from_lookup(&lookup(&[])).unwrap()), &defaults);
+		assert_eq!(of(&SignerPolicy::from_lookup(&lookup(&env)).unwrap()), &expected);
+		for (name, _) in env {
+			for bad in ["0", "abc", "-5", "1.5"] {
+				let err = SignerPolicy::from_lookup(&lookup(&[(name, bad)])).expect_err(&format!("{name}={bad} must not boot"));
+				assert!(err.to_string().contains(name), "{err}");
+			}
+		}
+	}
+
 	#[test]
 	fn native_spend_window_comes_from_env_and_refuses_zero() {
-		assert_eq!(NativeSpendWindow::from_lookup(&lookup(&[])).unwrap(), NativeSpendWindow::default());
-		let window = NativeSpendWindow::from_lookup(&lookup(&[
-			("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_BEP20", "1"),
-			("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_POLYGON", "2"),
-			("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TRC20", "3"),
-			("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TON", "340282366920938463463374607431768211455"),
-		]))
-		.unwrap();
-		assert_eq!(
-			window,
-			NativeSpendWindow {
+		rail_caps_come_from_env_and_refuse_zero(
+			SignerPolicy::native_spend,
+			RailCaps::NATIVE_SPEND_PER_HOUR,
+			[
+				("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_BEP20", "1"),
+				("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_POLYGON", "2"),
+				("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TRC20", "3"),
+				("SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TON", "340282366920938463463374607431768211455"),
+			],
+			RailCaps {
 				bep20_wei: 1,
 				polygon_wei: 2,
 				trc20_sun: 3,
 				ton_nano: u128::MAX,
-			}
+			},
 		);
-		for name in [
-			"SIGNER_MAX_NATIVE_SPEND_PER_HOUR_BEP20",
-			"SIGNER_MAX_NATIVE_SPEND_PER_HOUR_POLYGON",
-			"SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TRC20",
-			"SIGNER_MAX_NATIVE_SPEND_PER_HOUR_TON",
-		] {
-			for bad in ["0", "abc", "-5", "1.5"] {
-				let err = NativeSpendWindow::from_lookup(&lookup(&[(name, bad)])).expect_err(&format!("{name}={bad} must not boot"));
-				assert!(err.to_string().contains(name), "{err}");
-			}
-		}
 		assert_eq!(SPEND_WINDOW, Duration::from_secs(3600));
 	}
 
@@ -1377,34 +1339,22 @@ mod tests {
 
 	#[test]
 	fn gas_topup_caps_come_from_env_and_refuse_zero() {
-		assert_eq!(GasTopupCaps::from_lookup(&lookup(&[])).unwrap(), GasTopupCaps::default());
-		let caps = GasTopupCaps::from_lookup(&lookup(&[
-			("SIGNER_MAX_GAS_TOPUP_BEP20", "1"),
-			("SIGNER_MAX_GAS_TOPUP_POLYGON", "340282366920938463463374607431768211455"),
-			("SIGNER_MAX_GAS_TOPUP_TRC20", "3"),
-			("SIGNER_MAX_GAS_TOPUP_TON", "4"),
-		]))
-		.unwrap();
-		assert_eq!(
-			caps,
-			GasTopupCaps {
+		rail_caps_come_from_env_and_refuse_zero(
+			SignerPolicy::gas_topup,
+			RailCaps::GAS_TOPUP,
+			[
+				("SIGNER_MAX_GAS_TOPUP_BEP20", "1"),
+				("SIGNER_MAX_GAS_TOPUP_POLYGON", "340282366920938463463374607431768211455"),
+				("SIGNER_MAX_GAS_TOPUP_TRC20", "3"),
+				("SIGNER_MAX_GAS_TOPUP_TON", "4"),
+			],
+			RailCaps {
 				bep20_wei: 1,
 				polygon_wei: u128::MAX,
 				trc20_sun: 3,
 				ton_nano: 4,
-			}
+			},
 		);
-		for name in [
-			"SIGNER_MAX_GAS_TOPUP_BEP20",
-			"SIGNER_MAX_GAS_TOPUP_POLYGON",
-			"SIGNER_MAX_GAS_TOPUP_TRC20",
-			"SIGNER_MAX_GAS_TOPUP_TON",
-		] {
-			for bad in ["0", "abc", "-5", "1.5"] {
-				let err = GasTopupCaps::from_lookup(&lookup(&[(name, bad)])).expect_err(&format!("{name}={bad} must not boot"));
-				assert!(err.to_string().contains(name), "{err}");
-			}
-		}
 	}
 
 	#[test]

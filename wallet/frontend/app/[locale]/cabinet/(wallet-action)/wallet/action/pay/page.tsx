@@ -6,8 +6,6 @@ import { PayInvoiceActionView } from "@/views/wallet/ui/pay-invoice-action-view"
 
 // `https://evinvest.ltd/wallet/pay?invoice=` — paying an invoice. The amount comes from the
 // server-side invoice, never the URL.
-export const dynamic = "force-dynamic";
-
 export default async function WalletPayActionPage() {
   const locale = await currentLocale();
   return (

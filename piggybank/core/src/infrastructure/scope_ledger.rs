@@ -584,28 +584,13 @@ async fn revive_route(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
 /// transfer id derives from the transfer id, so a replay of one that did post answers
 /// `Exists` and is only stamped `posted`. Returns how many it re-enqueued.
 pub async fn redrive_stale_transfers(pool: &PgPool, older_than: Duration) -> Result<usize, sqlx::Error> {
-	let stale: Vec<Uuid> = sqlx::query_scalar(
-		"SELECT t.id FROM scope_transfers t WHERE t.state = 'pending' AND t.updated_at < now() - make_interval(secs => $1) \
-		 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.dispatched_at IS NULL AND o.aggregate_id = t.id) ORDER BY t.updated_at LIMIT 100",
-	)
-	.bind(older_than.as_secs_f64())
-	.fetch_all(pool)
-	.await?;
-	let mut redriven = 0;
-	for id in stale {
-		match redrive_one(pool, id).await {
-			Ok(true) => redriven += 1,
-			Ok(false) => {}
-			// One unreadable row must not stop the others; it waits its turn again.
-			Err(err) => {
-				tracing::warn!(transfer_id = %id, "reaper: could not replay a pending scope transfer: {err}");
-				if let Err(err) = sqlx::query("UPDATE scope_transfers SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
-					tracing::warn!(transfer_id = %id, "reaper: could not push the unreplayable scope transfer back in the queue: {err}");
-				}
-			}
+	super::reaper::redrive_stale(pool, older_than, "scope_transfers", "state", redrive_one, async |id, err| {
+		tracing::warn!(transfer_id = %id, "reaper: could not replay a pending scope transfer: {err}");
+		if let Err(err) = sqlx::query("UPDATE scope_transfers SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
+			tracing::warn!(transfer_id = %id, "reaper: could not push the unreplayable scope transfer back in the queue: {err}");
 		}
-	}
-	Ok(redriven)
+	})
+	.await
 }
 
 /// Scope accounts the ledger holds value on with no owner on record — value nobody can say is

@@ -74,7 +74,7 @@ jobs:
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
-          PARTICLES: '["rust-machete","rust-sorted","rust-sorted-derives","tokei","wallet-frontend-lint","code-duplication","rust-clippy"]'
+          PARTICLES: '["rust-machete","rust-sorted","rust-sorted-derives","tokei","wallet-frontend-lint","rust-clippy","code-duplication"]'
           TIMED: '[]'
         name: Tally the particles
         run: |

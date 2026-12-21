@@ -361,27 +361,11 @@ async fn redrive_one(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
 /// that did post answers `Exists` and is stamped `posted`. A row that cannot be replayed is
 /// logged and skipped. Returns how many it re-enqueued.
 pub async fn redrive_stale_moves(pool: &PgPool, older_than: Duration) -> Result<usize, sqlx::Error> {
-	let stale: Vec<Uuid> = sqlx::query_scalar(
-		"SELECT m.id FROM compartment_moves m WHERE m.state = 'pending' AND m.updated_at < now() - make_interval(secs => $1) \
-		 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.dispatched_at IS NULL AND o.aggregate_id = m.id) ORDER BY m.updated_at LIMIT 100",
-	)
-	.bind(older_than.as_secs_f64())
-	.fetch_all(pool)
-	.await?;
-	let mut redriven = 0;
-	for id in stale {
-		match redrive_one(pool, id).await {
-			Ok(true) => redriven += 1,
-			Ok(false) => {}
-			// One unreadable row must not stop the others being replayed. Its `updated_at`
-			// is bumped so it waits its turn again instead of heading every scan.
-			Err(err) => {
-				tracing::warn!(move_id = %id, "reaper: could not replay a pending compartment move: {err}");
-				if let Err(err) = sqlx::query("UPDATE compartment_moves SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
-					tracing::warn!(move_id = %id, "reaper: could not push the unreplayable move back in the queue: {err}");
-				}
-			}
+	super::reaper::redrive_stale(pool, older_than, "compartment_moves", "state", redrive_one, async |id, err| {
+		tracing::warn!(move_id = %id, "reaper: could not replay a pending compartment move: {err}");
+		if let Err(err) = sqlx::query("UPDATE compartment_moves SET updated_at = now() WHERE id = $1").bind(id).execute(pool).await {
+			tracing::warn!(move_id = %id, "reaper: could not push the unreplayable move back in the queue: {err}");
 		}
-	}
-	Ok(redriven)
+	})
+	.await
 }

@@ -29,17 +29,13 @@ use domain::{
 	money::{Network, TxRef, Usdt},
 };
 use evbanking_auth::ServiceTokenSource;
-use evbanking_contracts::signer::v1::{ProvisionAddressRequest, SignErc20TransferRequest, signer_service_client::SignerServiceClient};
+use evbanking_contracts::signer::v1::{SignErc20TransferRequest, signer_service_client::SignerServiceClient};
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::OnceCell;
 use tonic::{Request, transport::Channel};
 use tracing::{info, warn};
 use uuid::Uuid;
-
-/// The reserved sweep gas-station wallet id (see `sweep.rs` — same convention): a
-/// native-coin-only account (BNB/POL) whose funding view rides along on the treasury screen.
-const GAS_STATION: Uuid = Uuid::from_u128(1);
 
 /// Wei per gwei — the operator configures the gas-price ceiling in gwei, the node quotes wei.
 const WEI_PER_GWEI: u128 = 1_000_000_000;
@@ -50,7 +46,10 @@ const CLOCK_SKEW_SECS: u64 = 300;
 
 use crate::{
 	config::EvmConfig,
-	infrastructure::evm_rpc::{EvmRpc, RpcError, TRANSFER_TOPIC, address_from_topic, hex_to_u64, pad_topic, word_to_u128},
+	infrastructure::{
+		evm_rpc::{EvmRpc, RpcError, TRANSFER_TOPIC, address_from_topic, hex_to_u64, pad_topic, word_to_u128},
+		rails::{self, GAS_STATION},
+	},
 	ports::custody::{BroadcastRequest, Custody, CustodyError, GasRunway, InboundTransfer, TreasuryFunding, format_native_units},
 };
 
@@ -193,25 +192,9 @@ impl ChainCustody {
 	pub async fn treasury_address(&self) -> Result<String, CustodyError> {
 		self.treasury_address
 			.get_or_try_init(|| async {
-				let mut request = Request::new(ProvisionAddressRequest {
-					user_id: Uuid::nil().to_string(),
-					network: self.network.as_str().to_owned(),
-				});
-				if let Some(token) = &self.service_token {
-					request = token.authorize(request);
-				}
-				let response = self
-					.signer
-					.clone()
-					.provision_address(request)
-					.await
-					.map_err(|s| CustodyError::Unavailable(format!("resolve treasury address: {}", s.message())))?
-					.into_inner();
-				if response.address_kind != "derived" {
-					return Err(CustodyError::Rejected(format!("treasury address is not fundable (kind={})", response.address_kind)));
-				}
-				info!(treasury = %response.address, network = %self.network, "chain custody: treasury hot wallet — fund it with USDT (liquidity) + native gas");
-				Ok(response.address)
+				let address = rails::custody_address(&self.signer, self.service_token.as_ref(), self.network.as_str(), Uuid::nil(), "treasury").await?;
+				info!(treasury = %address, network = %self.network, "chain custody: treasury hot wallet — fund it with USDT (liquidity) + native gas");
+				Ok(address)
 			})
 			.await
 			.cloned()
@@ -221,26 +204,7 @@ impl ChainCustody {
 	/// reserved [`GAS_STATION`] id) and cached — read-only, for the funding view.
 	pub async fn gas_station_address(&self) -> Result<String, CustodyError> {
 		self.gas_station_address
-			.get_or_try_init(|| async {
-				let mut request = Request::new(ProvisionAddressRequest {
-					user_id: GAS_STATION.to_string(),
-					network: self.network.as_str().to_owned(),
-				});
-				if let Some(token) = &self.service_token {
-					request = token.authorize(request);
-				}
-				let response = self
-					.signer
-					.clone()
-					.provision_address(request)
-					.await
-					.map_err(|s| CustodyError::Unavailable(format!("resolve gas-station address: {}", s.message())))?
-					.into_inner();
-				if response.address_kind != "derived" {
-					return Err(CustodyError::Rejected(format!("gas-station address is not fundable (kind={})", response.address_kind)));
-				}
-				Ok(response.address)
-			})
+			.get_or_try_init(|| rails::custody_address(&self.signer, self.service_token.as_ref(), self.network.as_str(), GAS_STATION, "gas-station"))
 			.await
 			.cloned()
 	}

@@ -162,7 +162,8 @@ impl WithdrawalPolicy {
 /// Lifecycle of a withdrawal. `Queued`/`Processing` are the in-flight states (the
 /// gross is reserved as a TB pending against `WithdrawalClearing`); the rest are
 /// terminal.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case", const_into_str)]
 #[serde(rename_all = "snake_case")]
 pub enum WithdrawalState {
 	/// Accepted and reserved against the user's claim (into clearing), awaiting a
@@ -183,25 +184,12 @@ pub enum WithdrawalState {
 }
 
 impl WithdrawalState {
-	pub fn as_str(self) -> &'static str {
-		match self {
-			Self::Queued => "queued",
-			Self::Processing => "processing",
-			Self::Completed => "completed",
-			Self::Failed => "failed",
-			Self::Cancelled => "cancelled",
-		}
+	pub const fn as_str(self) -> &'static str {
+		self.into_str()
 	}
 
 	pub fn parse(raw: &str) -> Result<Self, DomainError> {
-		match raw {
-			"queued" => Ok(Self::Queued),
-			"processing" => Ok(Self::Processing),
-			"completed" => Ok(Self::Completed),
-			"failed" => Ok(Self::Failed),
-			"cancelled" => Ok(Self::Cancelled),
-			other => Err(DomainError::Validation(format!("unknown withdrawal state: {other}"))),
-		}
+		raw.parse().map_err(|_| DomainError::Validation(format!("unknown withdrawal state: {raw}")))
 	}
 }
 
@@ -270,7 +258,17 @@ impl Withdrawal {
 
 	/// Reconstitute from the store. Raises no events.
 	#[allow(clippy::too_many_arguments)]
-	pub fn rehydrate(id: WithdrawalId, source: WithdrawalSource, network: Network, address: WalletAddress, amount: Usdt, fee: Usdt, state: WithdrawalState, tx_ref: Option<TxRef>, release_at: Option<i64>) -> Self {
+	pub fn rehydrate(
+		id: WithdrawalId,
+		source: WithdrawalSource,
+		network: Network,
+		address: WalletAddress,
+		amount: Usdt,
+		fee: Usdt,
+		state: WithdrawalState,
+		tx_ref: Option<TxRef>,
+		release_at: Option<i64>,
+	) -> Self {
 		Self {
 			id,
 			source,
@@ -289,22 +287,14 @@ impl Withdrawal {
 	/// the saga broadcasts. Idempotent if already processing; only a queued withdrawal
 	/// can be dispatched.
 	pub fn dispatch(&mut self) -> Result<(), DomainError> {
-		if self.state == WithdrawalState::Processing {
-			return Ok(());
-		}
-		if self.state != WithdrawalState::Queued {
-			return Err(DomainError::Conflict(format!("withdrawal is {}, not dispatchable", self.state.as_str())));
-		}
-		self.state = WithdrawalState::Processing;
-		self.pending.push(WithdrawalEvent::Dispatched {
-			withdrawal_id: self.id,
-			source: self.source,
-			network: self.network,
-			address: self.address.clone(),
-			amount: self.amount,
-			fee: self.fee,
-		});
-		Ok(())
+		self.transition(WithdrawalState::Queued, WithdrawalState::Processing, "dispatchable", |w| WithdrawalEvent::Dispatched {
+			withdrawal_id: w.id,
+			source: w.source,
+			network: w.network,
+			address: w.address.clone(),
+			amount: w.amount,
+			fee: w.fee,
+		})
 	}
 
 	/// Settle a confirmed withdrawal: it has the required on-chain confirmations, so
@@ -312,23 +302,17 @@ impl Withdrawal {
 	/// the chain `tx_ref`. Idempotent if already completed; only a processing
 	/// withdrawal can be settled.
 	pub fn settle(&mut self, tx_ref: TxRef) -> Result<(), DomainError> {
-		if self.state == WithdrawalState::Completed {
-			return Ok(());
-		}
-		if self.state != WithdrawalState::Processing {
-			return Err(DomainError::Conflict(format!("withdrawal is {}, not settleable", self.state.as_str())));
-		}
-		self.state = WithdrawalState::Completed;
-		self.tx_ref = Some(tx_ref.clone());
-		self.pending.push(WithdrawalEvent::Settled {
-			withdrawal_id: self.id,
-			source: self.source,
-			network: self.network,
-			amount: self.amount,
-			fee: self.fee,
-			tx_ref,
-		});
-		Ok(())
+		self.transition(WithdrawalState::Processing, WithdrawalState::Completed, "settleable", |w| {
+			w.tx_ref = Some(tx_ref.clone());
+			WithdrawalEvent::Settled {
+				withdrawal_id: w.id,
+				source: w.source,
+				network: w.network,
+				amount: w.amount,
+				fee: w.fee,
+				tx_ref,
+			}
+		})
 	}
 
 	/// Fail a processing withdrawal: the saga voids the reservation, refunding the
@@ -336,21 +320,13 @@ impl Withdrawal {
 	/// chain** — voiding a landed withdrawal double-pays. Idempotent if already
 	/// failed; only a processing withdrawal can be failed (a queued one is cancelled).
 	pub fn fail(&mut self) -> Result<(), DomainError> {
-		if self.state == WithdrawalState::Failed {
-			return Ok(());
-		}
-		if self.state != WithdrawalState::Processing {
-			return Err(DomainError::Conflict(format!("withdrawal is {}, not failable", self.state.as_str())));
-		}
-		self.state = WithdrawalState::Failed;
-		self.pending.push(WithdrawalEvent::Failed {
-			withdrawal_id: self.id,
-			source: self.source,
-			network: self.network,
-			amount: self.amount,
-			fee: self.fee,
-		});
-		Ok(())
+		self.transition(WithdrawalState::Processing, WithdrawalState::Failed, "failable", |w| WithdrawalEvent::Failed {
+			withdrawal_id: w.id,
+			source: w.source,
+			network: w.network,
+			amount: w.amount,
+			fee: w.fee,
+		})
 	}
 
 	/// Cancel a still-queued withdrawal (the user changed their mind, or the rail
@@ -358,20 +334,25 @@ impl Withdrawal {
 	/// Always safe — nothing was broadcast. Idempotent if already cancelled; only a
 	/// queued withdrawal can be cancelled.
 	pub fn cancel(&mut self) -> Result<(), DomainError> {
-		if self.state == WithdrawalState::Cancelled {
+		self.transition(WithdrawalState::Queued, WithdrawalState::Cancelled, "cancellable", |w| WithdrawalEvent::Cancelled {
+			withdrawal_id: w.id,
+			source: w.source,
+			network: w.network,
+			amount: w.amount,
+			fee: w.fee,
+		})
+	}
+
+	fn transition(&mut self, from: WithdrawalState, to: WithdrawalState, refusal: &str, event: impl FnOnce(&mut Self) -> WithdrawalEvent) -> Result<(), DomainError> {
+		if self.state == to {
 			return Ok(());
 		}
-		if self.state != WithdrawalState::Queued {
-			return Err(DomainError::Conflict(format!("withdrawal is {}, not cancellable", self.state.as_str())));
+		if self.state != from {
+			return Err(DomainError::Conflict(format!("withdrawal is {}, not {refusal}", self.state.as_str())));
 		}
-		self.state = WithdrawalState::Cancelled;
-		self.pending.push(WithdrawalEvent::Cancelled {
-			withdrawal_id: self.id,
-			source: self.source,
-			network: self.network,
-			amount: self.amount,
-			fee: self.fee,
-		});
+		self.state = to;
+		let event = event(self);
+		self.pending.push(event);
 		Ok(())
 	}
 

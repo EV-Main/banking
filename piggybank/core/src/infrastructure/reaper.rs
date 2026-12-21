@@ -237,3 +237,33 @@ impl Reaper {
 		Ok(report)
 	}
 }
+
+/// Replay each `pending` row of `table` untouched for `older_than` whose event is no longer waiting
+/// in the outbox, returning how many `replay` re-enqueued. A row it cannot replay goes to
+/// `unreplayable`, which may bump its `updated_at` so it waits its turn again instead of heading
+/// every scan.
+pub(super) async fn redrive_stale<E>(
+	pool: &PgPool,
+	older_than: Duration,
+	table: &str,
+	state_column: &str,
+	replay: impl AsyncFn(&PgPool, Uuid) -> Result<bool, E>,
+	unreplayable: impl AsyncFn(Uuid, E),
+) -> Result<usize, sqlx::Error> {
+	let stale: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"SELECT r.id FROM {table} r WHERE r.{state_column} = 'pending' AND r.updated_at < now() - make_interval(secs => $1) \
+		 AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.dispatched_at IS NULL AND o.aggregate_id = r.id) ORDER BY r.updated_at LIMIT 100"
+	)))
+	.bind(older_than.as_secs_f64())
+	.fetch_all(pool)
+	.await?;
+	let mut redriven = 0;
+	for id in stale {
+		match replay(pool, id).await {
+			Ok(true) => redriven += 1,
+			Ok(false) => {}
+			Err(err) => unreplayable(id, err).await, // one unreadable row must not stop the others
+		}
+	}
+	Ok(redriven)
+}

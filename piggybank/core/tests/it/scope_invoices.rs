@@ -4,59 +4,36 @@
 //! invoice's row lock, the payer's key, the relay's one posted leg, the reaper's expiry, and the
 //! events the issuer pulls. Each test works in scopes, clients and users of its own.
 
-use std::sync::Arc;
-
 use domain::{
 	balance::{LedgerAccountKey, TransferCode},
 	error::DomainError,
 	money::{Network, Usdt},
 	scope_invoices::{InvoiceRefusal, InvoiceState},
 	scope_ledger::{ClientId, Grant, Grants, LedgerRefusal, MoneyEventKind, SubjectRef},
-	scopes::{Compartment, ScopeAccountLabel, ScopeId},
+	scopes::{Compartment, ScopeId},
 	users::UserId,
 };
 use piggybank_core::{
 	application::{
 		scope_invoices::{self as invoices_app, CreateInvoiceRequest, InvoicePorts, PayableView, PayerPorts},
-		scope_ledger::{self as ledger_app, ScopeLedgerPorts, TransferError},
+		scope_ledger::{self as ledger_app, TransferError},
 	},
-	infrastructure::{compartments::PgCompartments, relay::Relay, scope_invoices, scope_ledger::PgScopeLedger},
+	infrastructure::scope_invoices,
 	ports::{
-		ledger::{Ledger, LedgerTransfer},
+		ledger::LedgerTransfer,
 		scope_invoices::{PaymentError, RecordedInvoice},
 		scope_ledger::{EventAccount, MoneyEventRecord},
 	},
 };
-use sqlx::PgPool;
-use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::common;
-
-struct Harness {
-	pool: PgPool,
-	ledger: Arc<dyn Ledger>,
-	store: PgScopeLedger,
-	scopes: PgCompartments,
-	relay: Relay,
-	notify: Arc<Notify>,
-	_serial: tokio::sync::MutexGuard<'static, ()>,
-}
+use crate::common::{
+	self,
+	scope_harness::{self, Harness, key, label, ports as ledger_ports, usdt},
+};
 
 async fn harness() -> Option<Harness> {
-	let serial = common::outbox_serial().await;
-	let pool = common::pool().await?;
-	let ledger = common::seeded_ledger(&pool, "scope invoice tests").await?;
-	let notify = Arc::new(Notify::new());
-	Some(Harness {
-		store: PgScopeLedger::new(pool.clone()),
-		scopes: PgCompartments::new(pool.clone()),
-		relay: Relay::new(pool.clone(), ledger.clone(), Arc::new(piggybank_core::infrastructure::custody::StubCustody), notify.clone()),
-		pool,
-		ledger,
-		notify,
-		_serial: serial,
-	})
+	scope_harness::harness("scope invoice tests").await
 }
 
 fn issuer_ports<'a>(h: &'a Harness, grants: &'a Grants) -> InvoicePorts<'a> {
@@ -76,49 +53,12 @@ fn payer_ports(h: &Harness) -> PayerPorts<'_> {
 	}
 }
 
-fn ledger_ports<'a>(h: &'a Harness, grants: &'a Grants) -> ScopeLedgerPorts<'a> {
-	ScopeLedgerPorts {
-		grants,
-		store: &h.store,
-		holds: &h.store,
-		events: &h.store,
-		scopes: &h.scopes,
-		ledger: h.ledger.as_ref(),
-		relay: &h.notify,
-	}
-}
-
-fn usdt(raw: &str) -> Usdt {
-	Usdt::parse_decimal(raw).unwrap()
-}
-
-fn label(raw: &str) -> ScopeAccountLabel {
-	ScopeAccountLabel::parse(raw).unwrap()
-}
-
-fn key() -> String {
-	Uuid::new_v4().to_string()
-}
-
 fn fresh_client() -> ClientId {
 	ClientId::parse(&format!("c-{}", &Uuid::new_v4().simple().to_string()[..12])).unwrap()
 }
 
-/// A scope of this test's own, active, default policy, banking's fee collector open.
 async fn own_scope(h: &Harness) -> ScopeId {
-	let id = ScopeId::parse(&format!("i_{}", &Uuid::new_v4().simple().to_string()[..12])).unwrap();
-	sqlx::query("INSERT INTO scopes (id, display_name) VALUES ($1, 'Invoice scope')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	sqlx::query("INSERT INTO scope_policies (scope) VALUES ($1)").bind(id.as_str()).execute(&h.pool).await.unwrap();
-	sqlx::query("INSERT INTO scope_accounts (scope, label, owner_client) VALUES ($1, 'fee', 'banking')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	id
+	scope_harness::own_scope(h, "i", "Invoice scope").await
 }
 
 /// A client granted `sales:` in a fresh scope, owning `sales:main`.

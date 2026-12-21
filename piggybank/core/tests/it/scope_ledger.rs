@@ -18,74 +18,23 @@ use domain::{
 	scopes::{MoveState, ScopeAccountLabel, ScopeId, ScopeState},
 };
 use piggybank_core::{
-	application::scope_ledger::{self as ledger_app, ScopeLedgerPorts, TransferError, TransferRequest},
-	infrastructure::{
-		compartments::PgCompartments,
-		reaper::Reaper,
-		reconciliation::Reconciliation,
-		relay::Relay,
-		scope_ledger::{self, PgScopeLedger},
-		withdrawals::PgWithdrawals,
-	},
+	application::scope_ledger::{self as ledger_app, TransferError, TransferRequest},
+	infrastructure::{reaper::Reaper, reconciliation::Reconciliation, scope_ledger, withdrawals::PgWithdrawals},
 	ports::{
-		ledger::{Ledger, LedgerTransfer},
+		ledger::LedgerTransfer,
 		scope_ledger::{EventAccount, RecordedTransfer},
 	},
 };
 use sqlx::PgPool;
-use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::common;
-
-struct Harness {
-	pool: PgPool,
-	ledger: Arc<dyn Ledger>,
-	store: PgScopeLedger,
-	scopes: PgCompartments,
-	relay: Relay,
-	notify: Arc<Notify>,
-	_serial: tokio::sync::MutexGuard<'static, ()>,
-}
+use crate::common::{
+	self,
+	scope_harness::{self, Harness, key, label, ports, usdt},
+};
 
 async fn harness() -> Option<Harness> {
-	let serial = common::outbox_serial().await;
-	let pool = common::pool().await?;
-	let ledger = common::seeded_ledger(&pool, "scope ledger tests").await?;
-	let notify = Arc::new(Notify::new());
-	Some(Harness {
-		store: PgScopeLedger::new(pool.clone()),
-		scopes: PgCompartments::new(pool.clone()),
-		relay: Relay::new(pool.clone(), ledger.clone(), Arc::new(piggybank_core::infrastructure::custody::StubCustody), notify.clone()),
-		pool,
-		ledger,
-		notify,
-		_serial: serial,
-	})
-}
-
-fn ports<'a>(h: &'a Harness, grants: &'a Grants) -> ScopeLedgerPorts<'a> {
-	ScopeLedgerPorts {
-		grants,
-		store: &h.store,
-		holds: &h.store,
-		events: &h.store,
-		scopes: &h.scopes,
-		ledger: h.ledger.as_ref(),
-		relay: &h.notify,
-	}
-}
-
-fn usdt(raw: &str) -> Usdt {
-	Usdt::parse_decimal(raw).unwrap()
-}
-
-fn label(raw: &str) -> ScopeAccountLabel {
-	ScopeAccountLabel::parse(raw).unwrap()
-}
-
-fn key() -> String {
-	Uuid::new_v4().to_string()
+	scope_harness::harness("scope ledger tests").await
 }
 
 fn fresh_client() -> ClientId {
@@ -105,22 +54,8 @@ fn grant(client: &ClientId, scope: &ScopeId, prefix: &str) -> Grant {
 	}
 }
 
-/// A scope of this test's own, active, with the default policy and banking's fee collector —
-/// what the scope stream leaves behind when it registers a scope.
 async fn own_scope(h: &Harness) -> ScopeId {
-	let id = ScopeId::parse(&format!("t_{}", &Uuid::new_v4().simple().to_string()[..12])).unwrap();
-	sqlx::query("INSERT INTO scopes (id, display_name) VALUES ($1, 'Test scope')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	sqlx::query("INSERT INTO scope_policies (scope) VALUES ($1)").bind(id.as_str()).execute(&h.pool).await.unwrap();
-	sqlx::query("INSERT INTO scope_accounts (scope, label, owner_client) VALUES ($1, 'fee', 'banking')")
-		.bind(id.as_str())
-		.execute(&h.pool)
-		.await
-		.unwrap();
-	id
+	scope_harness::own_scope(h, "t", "Test scope").await
 }
 
 async fn set_state(h: &Harness, scope: &ScopeId, state: ScopeState) {

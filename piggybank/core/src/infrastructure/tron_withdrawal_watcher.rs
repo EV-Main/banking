@@ -41,7 +41,11 @@ use uuid::Uuid;
 use crate::{
 	application::withdrawals::settle_withdrawal,
 	config::TronConfig,
-	infrastructure::{rails::WatcherError, tron_custody::TronCustody, tron_rpc::TronRpc},
+	infrastructure::{
+		rails::{self, WatcherError},
+		tron_custody::TronCustody,
+		tron_rpc::TronRpc,
+	},
 	ports::{
 		WithdrawalRepository,
 		custody::{BroadcastRequest, CustodyError},
@@ -71,18 +75,14 @@ impl TronWithdrawalWatcher {
 
 	pub async fn run(self, shutdown: CancellationToken) {
 		info!("tron withdrawal watcher: confirming broadcast TRC20 withdrawals");
-		loop {
-			if let Err(err) = self.scan_once().await {
-				warn!("tron withdrawal watcher: scan cycle failed, retrying next poll: {err}");
-			}
-			tokio::select! {
-				() = shutdown.cancelled() => {
-					info!("tron withdrawal watcher: shutdown requested — stopping");
-					return;
-				}
-				() = tokio::time::sleep(self.poll) => {}
-			}
-		}
+		rails::poll(
+			&shutdown,
+			self.poll,
+			|| self.scan_once(),
+			|err| warn!("tron withdrawal watcher: scan cycle failed, retrying next poll: {err}"),
+		)
+		.await;
+		info!("tron withdrawal watcher: shutdown requested — stopping");
 	}
 
 	async fn scan_once(&self) -> Result<(), WatcherError> {

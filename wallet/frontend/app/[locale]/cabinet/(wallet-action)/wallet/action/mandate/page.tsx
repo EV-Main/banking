@@ -6,8 +6,6 @@ import { MandateActionView } from "@/views/wallet/ui/mandate-action-view";
 
 // `https://evinvest.ltd/wallet/mandate` — the services allowed to draw on the reader's compartment,
 // and ending that permission. Nothing about a service or its caps is read from the URL.
-export const dynamic = "force-dynamic";
-
 export default async function WalletMandateActionPage() {
   const locale = await currentLocale();
   return (

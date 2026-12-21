@@ -86,6 +86,7 @@ fn session_is_wire_identical_across_planes() {
 		created_at: 1_700_000_000,
 		last_seen: 1_700_000_500,
 		current: true,
+		cli: true,
 	};
 
 	let bk_session = bk::Session::decode(cc_session.encode_to_vec().as_slice()).expect("concierge Session decodes as banking Session");
@@ -96,6 +97,7 @@ fn session_is_wire_identical_across_planes() {
 	assert_eq!(bk_session.created_at, cc_session.created_at);
 	assert_eq!(bk_session.last_seen, cc_session.last_seen);
 	assert_eq!(bk_session.current, cc_session.current);
+	assert_eq!(bk_session.cli, cc_session.cli);
 	assert_eq!(bk_session.encode_to_vec(), cc_session.encode_to_vec());
 }
 

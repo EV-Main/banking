@@ -65,27 +65,15 @@ pub struct PaymentsSweeper {
 
 impl PaymentsSweeper {
 	pub async fn run(self, shutdown: CancellationToken) {
-		const MAX_BACKOFF: Duration = Duration::from_secs(30);
-		let mut backoff = Duration::from_millis(500);
 		info!("payments sweeper: expiring stale orders and finishing approved ones every {SWEEP_INTERVAL:?}");
 		'acquire: loop {
-			let mut lock = tokio::select! {
-				biased;
-				() = shutdown.cancelled() => return,
-				lock = super::singleton::acquire(&self.pool, super::singleton::keys::PAYMENTS_SWEEPER) => match lock {
-					Ok(lock) => lock,
-					Err(err) => {
-						error!("payments sweeper: could not acquire the sweeper lock (retrying in {backoff:?}): {err}");
-						tokio::select! {
-							() = shutdown.cancelled() => return,
-							() = tokio::time::sleep(backoff) => {},
-						}
-						backoff = (backoff * 2).min(MAX_BACKOFF);
-						continue 'acquire;
-					}
-				},
+			let Some(mut lock) = super::singleton::acquire_until(&self.pool, super::singleton::keys::PAYMENTS_SWEEPER, &shutdown, |err, backoff| {
+				error!("payments sweeper: could not acquire the sweeper lock (retrying in {backoff:?}): {err}");
+			})
+			.await
+			else {
+				return;
 			};
-			backoff = Duration::from_millis(500);
 			info!("payments sweeper: acquired the sweeper lock — sweeping as the singleton worker");
 			loop {
 				if let Err(err) = self.sweep().await {

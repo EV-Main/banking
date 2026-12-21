@@ -19,6 +19,10 @@ import { TimeZoneProvider } from "@/shared/lib/time-zone";
 // No `frame-ancestors` work here: every cabinet response already carries
 // `frame-ancestors 'none'` and `X-Frame-Options: DENY` (proxy.ts, next.config.ts), which is
 // what keeps a host from framing this page and clicking through it.
+
+// Every page here reads its URL and must never be served from a cache.
+export const dynamic = "force-dynamic";
+
 export default async function WalletActionLayout({ children }: { children: ReactNode }) {
   const timeZone = await renderTimeZone();
   const signedIn = isSessionId((await cookies()).get(COOKIES.session)?.value);

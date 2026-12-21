@@ -2259,6 +2259,13 @@ export type BankingV1Session = {
      * True for the family that owns the refresh token presented on the listing call.
      */
     current?: boolean;
+    /**
+     * cli
+     *
+     * A command-line tool's session (`/auth/cli`), not a browser's: it opens `/auth/gate`
+     * alone and no RPC takes it as a refresh token.
+     */
+    cli?: boolean;
 };
 
 /**
@@ -3552,6 +3559,13 @@ export type ConciergeV1Session = {
      * True for the family that owns the refresh token presented on the listing call.
      */
     current?: boolean;
+    /**
+     * cli
+     *
+     * A command-line tool's session (`/auth/cli`), not a browser's: it opens `/auth/gate`
+     * alone and no RPC takes it as a refresh token.
+     */
+    cli?: boolean;
 };
 
 /**

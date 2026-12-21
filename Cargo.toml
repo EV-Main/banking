@@ -30,8 +30,8 @@ chacha20poly1305 = "0.10"
 color-eyre = "0.6"
 # What a concierge seat means, `bank:*` included: the gates ask for these names. At the contracts'
 # rev; `concierge_iam` must match the domain's, or its `Permission` trait is another crate's.
-concierge_domain = { package = "domain", git = "https://github.com/EV-Main/concierge.git", rev = "eb3af41e733199f4bcc2ac2fb43b4e9179514dcd" }
-concierge_iam = { git = "https://github.com/EV-Main/concierge.git", rev = "eb3af41e733199f4bcc2ac2fb43b4e9179514dcd" }
+concierge_domain = { package = "domain", git = "https://github.com/EV-Main/concierge.git", rev = "7f924cfb1d15613aca462e93b9498ce5214caf3b" }
+concierge_iam = { git = "https://github.com/EV-Main/concierge.git", rev = "7f924cfb1d15613aca462e93b9498ce5214caf3b" }
 # Hub-internal crates. Other service repos depend on `evbanking_contracts` (and,
 # transitively, `evbanking_auth`) by git, so they get the wire stubs and the shared
 # auth verification flow from one place.
@@ -43,11 +43,11 @@ evbanking_auth = { path = "piggybank/auth" }
 evbanking_contracts = { path = "contracts" }
 # The shared verify-side flow (JWKS-cached local verification of concierge access
 # JWTs) — the BFF's request credential is the shell-set `ev_access` cookie.
-evconcierge_auth = { git = "https://github.com/EV-Main/concierge.git", rev = "eb3af41e733199f4bcc2ac2fb43b4e9179514dcd" }
+evconcierge_auth = { git = "https://github.com/EV-Main/concierge.git", rev = "7f924cfb1d15613aca462e93b9498ce5214caf3b" }
 # The concierge identity plane's wire contracts: the wallet backend and piggybank-core's
 # bridge consumer and approvals client. Moves with `evconcierge_auth`; `nix run .#test concierge-pin`
 # guards the pin, and `git log -p Cargo.toml` says what each bump brought.
-evconcierge_contracts = { git = "https://github.com/EV-Main/concierge.git", rev = "eb3af41e733199f4bcc2ac2fb43b4e9179514dcd" }
+evconcierge_contracts = { git = "https://github.com/EV-Main/concierge.git", rev = "7f924cfb1d15613aca462e93b9498ce5214caf3b" }
 getrandom = { version = "0.3", features = ["wasm_js"] }
 hex = "0.4"
 http = "1"
@@ -76,6 +76,7 @@ serde_json = "1.0.150"
 sha2 = "0.10"
 sha3 = "0.10"
 sqlx = "0.9.0"
+strum = { version = "0.27", features = ["derive"] }
 # Constant-time equality for secret/CSRF comparisons (already in the lockfile transitively).
 subtle = "2.6"
 thiserror = "2.0.18"

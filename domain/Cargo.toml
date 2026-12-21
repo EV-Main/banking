@@ -11,6 +11,7 @@ getrandom.workspace = true
 [dependencies]
 ev.workspace = true
 serde.workspace = true
+strum.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 

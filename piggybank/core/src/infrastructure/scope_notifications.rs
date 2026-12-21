@@ -158,27 +158,15 @@ impl ScopeNotificationWorker {
 	/// failure re-acquires with backoff and never returns: an early return would cancel every
 	/// sibling task in the composition root's `join!`.
 	pub async fn run(self, shutdown: CancellationToken) {
-		const MAX_BACKOFF: Duration = Duration::from_secs(30);
-		let mut backoff = Duration::from_millis(500);
 		info!("scope notifications: delivering every {SWEEP_INTERVAL:?}");
 		'acquire: loop {
-			let mut lock = tokio::select! {
-				biased;
-				() = shutdown.cancelled() => return,
-				lock = super::singleton::acquire(&self.pool, super::singleton::keys::SCOPE_NOTIFICATIONS) => match lock {
-					Ok(lock) => lock,
-					Err(err) => {
-						error!("scope notifications: could not acquire the worker lock (retrying in {backoff:?}): {err}");
-						tokio::select! {
-							() = shutdown.cancelled() => return,
-							() = tokio::time::sleep(backoff) => {},
-						}
-						backoff = (backoff * 2).min(MAX_BACKOFF);
-						continue 'acquire;
-					}
-				},
+			let Some(mut lock) = super::singleton::acquire_until(&self.pool, super::singleton::keys::SCOPE_NOTIFICATIONS, &shutdown, |err, backoff| {
+				error!("scope notifications: could not acquire the worker lock (retrying in {backoff:?}): {err}");
+			})
+			.await
+			else {
+				return;
 			};
-			backoff = Duration::from_millis(500);
 			loop {
 				if let Err(err) = self.drain().await {
 					warn!("scope notifications: drain failed (will retry): {err}");

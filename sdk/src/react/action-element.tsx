@@ -4,14 +4,21 @@ import type { ReactNode } from 'react';
 import { INLINE_ACTIONS_ATTRIBUTE, WALLET_API_VERSION, type WalletActionMode, type WalletActionOutcome } from '../index';
 import { actionEvents, inlineActions } from './listeners';
 
-// What every wallet button shares. The public props interfaces keep their own copies, for
-// their per-button doc comments; the defaults live here only.
-interface ActionButtonProps {
+/** What every wallet button takes besides the id of what it acts on. */
+export interface ActionButtonProps {
+  /** Bundle URL from the wallet registry (`walletEntry(entries, …)`). */
   scriptUrl: string;
   scope?: string;
+  /**
+   * Default `'popup'`. `'inline'` lets the element take the action in this page when
+   * banking allows it for this host; otherwise it still goes to the popup.
+   */
   mode?: WalletActionMode;
+  /** The action finished, failed or was abandoned, in its popup or in the page. */
   onResult: (outcome: WalletActionOutcome) => void;
+  /** Where results must come from; only for a staging stand. */
   origin?: string;
+  /** Default `WALLET_API_VERSION`: an older element is refused and `fallback` stays. */
   minApiVersion?: number;
   className?: string;
   fallback?: ReactNode;

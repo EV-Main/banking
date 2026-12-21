@@ -4,10 +4,7 @@ import { WithdrawActionView } from "@/views/wallet/ui/withdraw-action-view";
 import { routeMessages } from "@/shared/config/i18n";
 import { currentLocale } from "@/shared/config/locale";
 
-// `https://evinvest.ltd/wallet/withdraw` — a withdrawal opened by a scope host. Dynamic: the
-// page reads its opener and nonce from the URL and must never be served from a cache.
-export const dynamic = "force-dynamic";
-
+// `https://evinvest.ltd/wallet/withdraw` — a withdrawal opened by a scope host.
 export default async function WalletWithdrawActionPage() {
   const locale = await currentLocale();
   return (
