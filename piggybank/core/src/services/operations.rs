@@ -113,11 +113,19 @@ fn operation_to_proto(operation: &Operation) -> pb::Operation {
 			memo: memo.clone(),
 			..base
 		},
-		Operation::Capture { id, scope, amount, .. } => pb::Operation {
+		Operation::Capture { id, scope, amount, .. } | Operation::BookFill { id, scope, amount, .. } => pb::Operation {
 			id: id.clone(),
 			state: MoveState::Posted.as_str().to_owned(),
 			amount: amount.to_decimal_string(),
 			scope: scope.as_str().to_owned(),
+			..base
+		},
+		Operation::Payout { id, scope, amount, memo, state, .. } => pb::Operation {
+			id: id.to_string(),
+			state: state.as_str().to_owned(),
+			amount: amount.to_decimal_string(),
+			scope: scope.as_str().to_owned(),
+			memo: memo.clone(),
 			..base
 		},
 	}

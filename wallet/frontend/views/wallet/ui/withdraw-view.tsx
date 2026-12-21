@@ -19,6 +19,7 @@ import { revalidateTag, useResource } from "@/shared/lib/resource";
 import { TipAnchor, type TipKey } from "@/shared/tips";
 import { Settled, StaggerItem } from "@/shared/ui/motion";
 import { Panel, PanelPresence } from "@/shared/ui/motion-panel";
+import { formatUsd } from "@/shared/lib/money";
 import { formatUsdt, fromBaseUnits, networkLabel, subUsdt, toBaseUnits } from "@/views/wallet/lib/format";
 import { NetworkSegments } from "@/views/wallet/ui/network-segments";
 import { FieldLabel, WALLET_CARD, WalletScreen } from "@/views/wallet/ui/wallet-chrome";
@@ -122,7 +123,7 @@ export function WithdrawView({ initialNetwork, onWithdrawn }: { initialNetwork?:
               <span className="flex items-center justify-between gap-2">
                 <FieldLabel htmlFor={amountId}>{t("wallet.amountCaps", "AMOUNT")}</FieldLabel>
                 <span className="flex items-center gap-1.5 text-xs text-ink-soft">
-                  {t("wallet.availPrefix", "Avail: {amount}", { amount: formatUsdt(opts?.withdrawable, locale) })}
+                  {t("wallet.availPrefix", "Avail: {amount}", { amount: formatUsd(opts?.withdrawable, locale) })}
                   <TipAnchor anchor="wallet.withdraw.available" />
                 </span>
               </span>
@@ -189,7 +190,7 @@ export function WithdrawView({ initialNetwork, onWithdrawn }: { initialNetwork?:
               {(flow.phase === "review" || flow.phase === "expired" || flow.phase === "unclear") && (
                 <Panel key="review" from="bottom" className={cn(WALLET_CARD, "flex flex-col gap-4 p-4.5 lg:p-5")}>
                   <p className="text-sm font-semibold text-ink">{t("wallet.reviewWithdrawal", "Review withdrawal")}</p>
-                  <ConfirmStep kind="withdraw" controls={controls} />
+                  <ConfirmStep kind="withdraw" controls={controls} unit={null} />
                   <StepupSurface dialog={controls.stepupDialog} scopeHost={null} />
                 </Panel>
               )}

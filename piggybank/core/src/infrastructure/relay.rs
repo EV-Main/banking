@@ -120,6 +120,7 @@ const HOLD_RETURN: &str = "scope:hold:return:";
 /// id, so an operator reconciling a `scope_payout_lines` row recomputes its transfer id from
 /// the row alone. FROZEN.
 const SCOPE_PAYOUT: &str = "scope:payout:";
+const SCOPE_PAYOUT_RETURN: &[u8] = b"scope:payout:return";
 
 /// The salt of an invoice payment's one posted leg, over the invoice id, followed by the version
 /// of the payment's event: a refused attempt reopens the invoice, and the next attempt must not
@@ -853,7 +854,11 @@ pub(crate) fn planned_debit(row: &OutboxRow, key: &LedgerAccountKey) -> Result<u
 	for op in plan(row)? {
 		let legs = match &op.action {
 			LedgerAction::Post(transfer) | LedgerAction::Reserve(transfer) => std::slice::from_ref(transfer),
-			LedgerAction::PostLinked(transfers) => transfers.as_slice(),
+			LedgerAction::PostLinked(transfers) => {
+				let legs: Vec<LinkedLeg> = transfers.iter().cloned().map(LinkedLeg::Post).collect();
+				total = total.checked_add(chain_debit(&legs, key)?).ok_or("planned debits overflow")?;
+				continue;
+			}
 			LedgerAction::Linked(legs) => {
 				total = total.checked_add(chain_debit(legs, key)?).ok_or("planned debits overflow")?;
 				continue;
@@ -871,13 +876,17 @@ pub(crate) fn planned_debit(row: &OutboxRow, key: &LedgerAccountKey) -> Result<u
 /// reservation and takes the captured part and the rest out of exactly that, so it takes
 /// nothing the ledger does not already show as locked; counting its post and new reservation
 /// without the void would hold the user's money twice until the relay applied it. A spill
-/// credits the compartment in the chain that then reserves out of it.
+/// credits the compartment in the chain that then reserves out of it; a refund credits it with
+/// what then goes on to `main`. Only what an earlier leg gave back covers a later debit: the
+/// ledger applies the chain in order.
 fn chain_debit(legs: &[LinkedLeg], key: &LedgerAccountKey) -> Result<u128, String> {
 	let (mut taken, mut released) = (0u128, 0u128);
 	for leg in legs {
 		match leg {
 			LinkedLeg::Post(transfer) | LinkedLeg::Reserve(transfer) if &transfer.debit == key => {
-				taken = taken.checked_add(transfer.amount).ok_or("planned debits overflow")?;
+				let covered = released.min(transfer.amount);
+				released -= covered;
+				taken = taken.checked_add(transfer.amount - covered).ok_or("planned debits overflow")?;
 			}
 			LinkedLeg::Post(transfer) if &transfer.credit == key => {
 				released = released.checked_add(transfer.amount).ok_or("planned releases overflow")?;
@@ -888,7 +897,7 @@ fn chain_debit(legs: &[LinkedLeg], key: &LedgerAccountKey) -> Result<u128, Strin
 			LinkedLeg::Post(_) | LinkedLeg::Reserve(_) | LinkedLeg::Complete(_) => {}
 		}
 	}
-	Ok(taken.saturating_sub(released))
+	Ok(taken)
 }
 
 /// Map an outbox event to the ledger op(s) (and any custody broadcast) it performs.
@@ -1017,9 +1026,11 @@ fn plan_scope_ledger(event: ScopeLedgerEvent, aggregate_id: Uuid, reference: u12
 /// source's non-negative flag refuses the whole chain when it cannot cover it, so the payout
 /// is stamped `failed` with nothing moved (see `dispatch`). Net-zero on the cash invariant.
 fn plan_payout(event: ScopePayoutEvent, payout_id: Uuid, reference: u128) -> Result<PlannedOp, String> {
-	let ScopePayoutEvent::PaidOut { scope, from_label, lines, .. } = event;
+	let ScopePayoutEvent::PaidOut {
+		scope, from_label, lines, to_main, ..
+	} = event;
 	let source = LedgerAccountKey::ScopeAccount(scope.clone(), from_label);
-	let legs: Vec<LedgerTransfer> = lines
+	let mut legs: Vec<LedgerTransfer> = lines
 		.iter()
 		.enumerate()
 		.map(|(line_no, line)| LedgerTransfer {
@@ -1031,6 +1042,17 @@ fn plan_payout(event: ScopePayoutEvent, payout_id: Uuid, reference: u128) -> Res
 			reference,
 		})
 		.collect();
+	if let Some(to_main) = to_main {
+		let [line] = lines.as_slice() else { return Err("a refund pays one line".into()) };
+		legs.push(LedgerTransfer {
+			id: tid(payout_id, SCOPE_PAYOUT_RETURN),
+			debit: LedgerAccountKey::ScopeClaim(line.user, scope.clone()),
+			credit: LedgerAccountKey::UserClaim(line.user),
+			amount: to_main.base_units(),
+			code: TransferCode::ScopeSpill,
+			reference,
+		});
+	}
 	let first = legs.first().map(|leg| leg.id).ok_or("a payout without lines")?;
 	Ok(PlannedOp {
 		role: "scope_payout",

@@ -176,7 +176,7 @@ function PaymentAnswer({ id, hosted, onAnswered }: { id: string; hosted: boolean
           </Button>
         </div>
       ) : open && !expired && flow.phase !== "done" ? (
-        <ConfirmStep kind="approve_payment" controls={controls} />
+        <ConfirmStep kind="approve_payment" controls={controls} unit={null} />
       ) : (
         <>
           <Outcome payment={payment} settled={settled} expired={expired} fresh={justAnswered} />

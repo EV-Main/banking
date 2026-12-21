@@ -18,6 +18,20 @@
    the markup without them — no focus ring on any button. */
 @source "../../../../node_modules/@evinvest/uikit/dist/generated/{accent,alert,badge,button,card,empty,field,focus,input,input-group,item,label,select,separator,skeleton}.js";
 
+/* What a page's preflight gives controls: a host without one would draw the buttons in the
+   browser's own font, colour, border and face, which the variants without their own keep. */
+@layer reamfe {
+  :where(mfe-banking-wallet, mfe-banking-pay-invoice, mfe-banking-mandate) :where(button, input, select, textarea) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border: 0 solid;
+    margin: 0;
+    padding: 0;
+  }
+}
+
 @theme inline {
   --font-serif: var(--font-inter, "Inter"), ui-sans-serif, system-ui, sans-serif;
 }

@@ -67,6 +67,7 @@ export function ActivityView() {
     { value: "withdrawals", label: t("wallet.filterWithdrawals", "Withdrawals") },
     { value: "transfers", label: t("wallet.filterTransfers", "Transfers") },
     { value: "charges", label: t("wallet.filterCharges", "Service charges") },
+    { value: "services", label: t("wallet.filterServices", "From services") },
   ];
 
   const loading = operations.isLoading || compartments.isLoading;

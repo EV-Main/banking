@@ -25,9 +25,9 @@ use domain::{
 	scope_ledger::{ClientId, Grants, LedgerRefusal, ScopeTransfer, ScopeTransferId, SubjectRef, TransferReason, TransferTerms, canonical},
 	scope_operations::{
 		AutoPayoutFacts, BANK_CATALOG, BANK_CATALOG_VERSION, BANK_TOPICS, OperationBody, OperationId, OperationKind, OperationState, OperationTerms, PayoutLine, PayoutReason, PayoutTerms,
-		PendingOperation, RequestedLine, ScopePayout, ScopePayoutId, canonical_lines, check_lines, max_line,
+		PendingOperation, RefundOf, RequestedLine, ScopePayout, ScopePayoutId, canonical_lines, check_lines, max_line,
 	},
-	scopes::{ScopeAccountLabel, ScopeId, ScopeState},
+	scopes::{MoveState, ScopeAccountLabel, ScopeId, ScopeState},
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
@@ -125,6 +125,8 @@ pub struct PayoutRequest {
 	pub subject_ref: SubjectRef,
 	pub memo: String,
 	pub idempotency_key: String,
+	/// The charge a refund gives back; `Some` exactly for [`PayoutReason::Refund`].
+	pub refund_of: Option<Uuid>,
 }
 
 /// Pay out of an account the caller owns into users' compartments in the scope, at once — for
@@ -138,14 +140,16 @@ pub async fn payout(ports: &OperationPorts<'_>, client: &ClientId, request: Payo
 	if request.from.is_reserved() {
 		return Err(TransferError::Refused(LedgerRefusal::NotAccountOwner));
 	}
+	if (request.reason == PayoutReason::Refund) != request.refund_of.is_some() {
+		return Err(DomainError::Validation("a refund, and only a refund, names the charge it gives back".into()).into());
+	}
 	let total = check_lines(&request.lines)?;
-	let terms = canonical(&[
-		request.from.as_str(),
-		request.reason.as_str(),
-		request.subject_ref.as_str(),
-		&request.memo,
-		&canonical_lines(&request.lines),
-	]);
+	let lines = canonical_lines(&request.lines);
+	let refund_of = request.refund_of.map(|charge| charge.to_string());
+	let mut fields = vec![request.from.as_str(), request.reason.as_str(), request.subject_ref.as_str(), &request.memo, &lines];
+	// Only when set, so a key recorded before refunds named a charge still reads as the same terms.
+	fields.extend(refund_of.as_deref());
+	let terms = canonical(&fields);
 	let key = RequestKey {
 		client,
 		scope: &request.scope,
@@ -158,7 +162,11 @@ pub async fn payout(ports: &OperationPorts<'_>, client: &ClientId, request: Payo
 		request: &request,
 		total,
 	};
-	match ports.payouts.record_payout(key, &terms, &request.from, &subjects(&request.lines), &admission).await? {
+	match ports
+		.payouts
+		.record_payout(key, &terms, &request.from, &subjects(&request.lines), request.refund_of, &admission)
+		.await?
+	{
 		Recorded::New(recorded) => {
 			ports.base.relay.notify_one();
 			Ok(recorded)
@@ -216,6 +224,10 @@ impl PayoutAdmission for PayoutChecks<'_> {
 		if Usdt::from_base_units(spendable) < self.total {
 			return Err(TransferError::Refused(LedgerRefusal::InsufficientFunds));
 		}
+		let refund = match request.refund_of {
+			Some(charge) => Some(self.refund_of(charge, facts, &lines)?),
+			None => None,
+		};
 		Ok(ScopePayout::request(
 			ScopePayoutId::new(),
 			PayoutTerms {
@@ -227,8 +239,45 @@ impl PayoutAdmission for PayoutChecks<'_> {
 				subject_ref: request.subject_ref.clone(),
 				memo: request.memo.clone(),
 				operation_id: None,
+				refund,
 			},
 		)?)
+	}
+}
+
+impl PayoutChecks<'_> {
+	/// What a refund of `charge` may give back: the caller's own posted charge in the scope, of
+	/// the one user it pays, up to what earlier refunds left of it.
+	fn refund_of(&self, charge: Uuid, facts: &OutflowFacts, lines: &[PayoutLine]) -> Result<RefundOf, TransferError> {
+		let refunded = facts
+			.refunded
+			.as_ref()
+			.filter(|refunded| &refunded.client == self.client && refunded.scope == self.request.scope)
+			.ok_or_else(|| DomainError::NotFound {
+				entity: "charge",
+				id: charge.to_string(),
+			})?;
+		if !matches!(lines, [line] if line.user == refunded.user) {
+			return Err(DomainError::Validation("a refund pays the charged user alone".into()).into());
+		}
+		if refunded.state != MoveState::Posted {
+			return Err(DomainError::Validation("only a posted charge is refunded".into()).into());
+		}
+		let left = refunded
+			.amount
+			.checked_sub(refunded.refunded)
+			.ok_or_else(|| DomainError::Repository(format!("charge {charge} refunded past its amount")))?;
+		if self.total > left {
+			return Err(DomainError::Validation(format!("a refund gives back at most the {left} left of the charge")).into());
+		}
+		let spill_left = refunded
+			.spilled
+			.checked_sub(refunded.returned_to_main)
+			.ok_or_else(|| DomainError::Repository(format!("charge {charge} returned past its spill")))?;
+		Ok(RefundOf {
+			charge,
+			to_main: spill_left.min(self.total),
+		})
 	}
 }
 
@@ -1004,6 +1053,7 @@ impl OperationExecution for Carry<'_> {
 					subject_ref: terms.subject_ref.clone(),
 					memo: terms.memo.clone(),
 					operation_id,
+					refund: None,
 				},
 			)?),
 			OperationBody::Transfer { to_scope, to, amount } => Execution::Transfer(ScopeTransfer::request(

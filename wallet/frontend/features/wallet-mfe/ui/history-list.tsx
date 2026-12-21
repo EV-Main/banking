@@ -1,11 +1,12 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 
-import { ArrowDown, ArrowLeftRight, ArrowUp, CornerDownLeft, Minus, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CornerDownLeft, HandCoins, Handshake, Minus, Undo2, Zap, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge, Empty, EmptyDescription, EmptyHeader, EmptyTitle, ListRows } from "@evinvest/uikit";
 
 import { MAIN } from "@/entities/compartment/lib/move";
+import { inUnits } from "@/entities/compartment/lib/units";
 import { cn } from "@/shared/lib/cn";
 import { intlLocale } from "@/shared/lib/intl-locale";
 import { formatUsd } from "@/shared/lib/money";
@@ -27,6 +28,9 @@ const ICONS: Readonly<Record<string, { icon: LucideIcon; tone: string }>> = {
   spill_return: { icon: CornerDownLeft, tone: "text-ink-soft" },
   charge: { icon: Minus, tone: "text-ink-soft" },
   capture: { icon: Minus, tone: "text-ink-soft" },
+  book_fill: { icon: Handshake, tone: "text-positive" },
+  payout: { icon: HandCoins, tone: "text-positive" },
+  refund: { icon: Undo2, tone: "text-positive" },
 };
 
 /** One row of the timeline. `when` is the caller's: a full stamp in a list, a time under a day heading. */
@@ -40,6 +44,8 @@ export function OperationRow({ operation, compartments, when, action }: { operat
   const ends = { from: name(operation.fromScope), to: name(operation.toScope), scope: name(operation.scope) };
   const title = operationTitle(operation.kind, ends, t) + (operation.network ? ` · ${networkLabel(operation.network)}` : "");
   const usd = operation.amount === "" ? "—" : formatUsd(operation.amount, locale);
+  // A compartment the list does not carry has no unit to show.
+  const unit = compartments.find((c) => c.scope === operation.scope)?.unit ?? null;
   // The Unicode minus mirrors the plus; a hyphen is narrower and breaks the column.
   const amount =
     operation.amount === "" || direction === "unknown" ? (
@@ -50,7 +56,10 @@ export function OperationRow({ operation, compartments, when, action }: { operat
         <span className="text-xs text-positive">{`+${usd} ${ends.to}`}</span>
       </>
     ) : (
-      <span className={direction === "in" ? "text-positive" : "text-ink"}>{`${direction === "in" ? "+" : "−"}${usd}`}</span>
+      <>
+        <span className={direction === "in" ? "text-positive" : "text-ink"}>{`${direction === "in" ? "+" : "−"}${usd}`}</span>
+        {unit && <span className="text-xs font-normal text-ink-soft">{inUnits(operation.amount, unit, locale)}</span>}
+      </>
     );
   return (
     <li className="flex min-w-0 items-center gap-3 py-3">

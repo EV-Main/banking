@@ -20,9 +20,10 @@ use piggybank_core::{
 		scope_ledger::{self as ledger_app, CaptureRequest, ListHoldsRequest, ReserveRequest, TransferError, TransferRequest, VoidRequest},
 		scope_mandates::{self as mandates_app, GrantRequest},
 	},
-	infrastructure::scope_holds,
+	infrastructure::{operation_feed::PgOperationFeed, scope_holds},
 	ports::{
 		ledger::{LedgerBalance, LedgerTransfer},
+		operations::OperationFeed,
 		scope_ledger::{CaptureTarget, EventAccount, RecordedHold},
 		scope_mandates::RecordedMandate,
 	},
@@ -592,6 +593,12 @@ async fn a_capture_into_another_user_needs_book_fill_and_a_holder_not_frozen() {
 	assert_eq!(compartment(&h, seller_id, &scope).await.posted, usdt("1.000000000000000001").base_units());
 	let buyer_after = compartment(&h, buyer_id, &scope).await;
 	assert_eq!((buyer_after.posted, buyer_after.locked), (usdt("8").base_units(), usdt("1").base_units()));
+	// The seller's activity shows the fill; the buyer's, what was taken from the hold.
+	let feed = PgOperationFeed::new(h.pool.clone());
+	let fills: Vec<String> = feed.list_by_user(seller_id, 50).await.unwrap().operations.iter().map(|o| o.kind().to_owned()).collect();
+	assert_eq!(fills, ["book_fill"]);
+	let taken = feed.list_by_user(buyer_id, 50).await.unwrap().operations.iter().filter(|o| o.kind() == "capture").count();
+	assert_eq!(taken, 2);
 }
 
 #[tokio::test]

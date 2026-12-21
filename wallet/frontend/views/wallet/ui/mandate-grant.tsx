@@ -13,6 +13,7 @@ import { ConfirmStep, directForm, firstPartyIntentClient, IntentErrorAlert, Step
 import type { Mandate, MandateRequest } from "@/shared/contracts";
 import { errorMessage } from "@/shared/lib/api-client";
 import { cn } from "@/shared/lib/cn";
+import { useScopeUnit } from "@/views/wallet/model/use-scope-unit";
 import { MandateTerms } from "@/views/wallet/ui/mandate-terms";
 import { WALLET_CARD } from "@/views/wallet/ui/wallet-chrome";
 
@@ -35,6 +36,7 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
     else setEnded(true);
   });
   const form = directForm(controls);
+  const unit = useScopeUnit(request?.scope);
 
   useEffect(() => {
     let live = true;
@@ -112,7 +114,7 @@ export function GrantMandate({ requestId, urlScope, onGranted }: { requestId: st
           </div>
         </>
       ) : (
-        <ConfirmStep kind="mandate" controls={controls} />
+        <ConfirmStep kind="mandate" controls={controls} unit={unit} />
       )}
       <StepupSurface dialog={controls.stepupDialog} scopeHost={null} />
     </section>

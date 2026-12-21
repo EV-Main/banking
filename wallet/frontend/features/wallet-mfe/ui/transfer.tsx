@@ -1,43 +1,25 @@
 import { useLocale, useT } from "@evinvest/i18n/react";
 
 import { ArrowUpDown } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Alert, AlertDescription, AlertTitle, Button, Field, FieldLabel, InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText, NativeSelect, NativeSelectOption, ResourceError, Skeleton, Spinner } from "@evinvest/uikit";
 
 import { moveFunds } from "@/entities/compartment/api/compartment-client";
 import { amountProblem, MAIN, movableScopes, moveEnds, preselectedScope, type Direction } from "@/entities/compartment/lib/move";
+import { inUnits, type ScopeUnit } from "@/entities/compartment/lib/units";
 import { errorMessage } from "@/shared/lib/api-client";
 import { TAG } from "@/shared/lib/cache-tags";
 import { formatUsd } from "@/shared/lib/money";
 import { revalidateTag } from "@/shared/lib/resource";
 
-import { fetchCompartments } from "../api/wallet-remote";
-import type { ScopeUnit, WalletCompartment } from "../lib/parse";
-import { inUnits } from "../lib/units";
+import type { WalletCompartment } from "../lib/parse";
+import { useCompartments, type Compartments } from "../model/use-compartments";
 
 export interface TransferRequest {
   from_scope: string;
   to_scope: string;
   amount: string;
-}
-
-type Compartments = { status: "loading" } | { status: "error" } | { status: "ready"; list: WalletCompartment[] };
-
-/** The compartments a transfer joins, from the wallet origin; read again once `after` changes. */
-function useCompartments(origin: string, after: unknown): { compartments: Compartments; retry: () => void } {
-  const [compartments, setCompartments] = useState<Compartments>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void fetchCompartments(origin).then((read) => {
-      if (live) setCompartments((previous) => (read.ok ? { status: "ready", list: read.value } : previous.status === "ready" ? previous : { status: "error" }));
-    });
-    return () => {
-      live = false;
-    };
-  }, [origin, attempt, after]);
-  return { compartments, retry: () => setAttempt((n) => n + 1) };
 }
 
 function Side({ label, value, options, unit, disabled, onChange }: { label: string; value: WalletCompartment; options: readonly WalletCompartment[]; unit: ScopeUnit | null; disabled: boolean; onChange: (scope: string) => void }) {

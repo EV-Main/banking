@@ -2,6 +2,8 @@ import { useT } from "@evinvest/i18n/react";
 
 import { useEffect, useRef, useState } from "react";
 
+import type { ScopeUnit } from "@/entities/compartment/lib/units";
+
 import { Alert, AlertDescription, Button, Spinner } from "@evinvest/uikit";
 
 import { clockText, intentCancelled, isPastDeadline, nowMs, secondsLeft, type IntentKind } from "../lib/intent";
@@ -42,9 +44,11 @@ function Countdown({ deadlineMs, onExpire }: { deadlineMs: number; onExpire: () 
 interface StepProps<K extends IntentKind> {
   kind: K;
   controls: IntentFlowControls<K>;
+  /** The units of the scope the terms are in, shown under its figures; null where it has none. */
+  unit: ScopeUnit | null;
 }
 
-function ReviewStep<K extends IntentKind>({ kind, review, controls }: StepProps<K> & { review: Review }) {
+function ReviewStep<K extends IntentKind>({ kind, review, controls, unit }: StepProps<K> & { review: Review }) {
   const t = useT();
   const { intent, confirming, error } = review;
   const cancelled = error !== null && intentCancelled(error);
@@ -56,7 +60,7 @@ function ReviewStep<K extends IntentKind>({ kind, review, controls }: StepProps<
           <AlertDescription>{t("walletIntent.termsChanged", "The terms changed since you started. Check them again before you confirm.")}</AlertDescription>
         </Alert>
       )}
-      <IntentSummaryView kind={kind} summary={intent.summary} />
+      <IntentSummaryView kind={kind} summary={intent.summary} unit={unit} />
       {kind === "withdraw" && (
         <p className="m-0 text-xs text-ink-soft">
           {t("walletIntent.withdrawHold", "A withdrawal to an address you have not used before is held for 6 hours. You can cancel it from the email we send you.")}
@@ -89,10 +93,10 @@ function ReviewStep<K extends IntentKind>({ kind, review, controls }: StepProps<
 }
 
 /** Everything between the form and the result: the BFF's terms, the confirm, an unclear outcome. */
-export function ConfirmStep<K extends IntentKind>({ kind, controls }: StepProps<K>) {
+export function ConfirmStep<K extends IntentKind>({ kind, controls, unit }: StepProps<K>) {
   const t = useT();
   const { flow } = controls;
-  if (flow.phase === "review") return <ReviewStep kind={kind} review={flow} controls={controls} />;
+  if (flow.phase === "review") return <ReviewStep kind={kind} review={flow} controls={controls} unit={unit} />;
   if (flow.phase === "expired") {
     return (
       <div className="flex flex-col items-start gap-4">

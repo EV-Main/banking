@@ -11,7 +11,7 @@ import type { Translate } from "@evinvest/i18n";
 export type Direction = "in" | "out" | "between" | "unknown";
 
 /** The activity page's filters. */
-export type OperationGroup = "deposits" | "withdrawals" | "transfers" | "charges";
+export type OperationGroup = "deposits" | "withdrawals" | "transfers" | "charges" | "services";
 
 const KINDS: Readonly<Record<string, { direction: Direction; group: OperationGroup }>> = {
   deposit: { direction: "in", group: "deposits" },
@@ -21,6 +21,9 @@ const KINDS: Readonly<Record<string, { direction: Direction; group: OperationGro
   spill_return: { direction: "between", group: "transfers" },
   charge: { direction: "out", group: "charges" },
   capture: { direction: "out", group: "charges" },
+  book_fill: { direction: "in", group: "services" },
+  payout: { direction: "in", group: "services" },
+  refund: { direction: "in", group: "services" },
 };
 
 export function operationDirection(kind: string): Direction {
@@ -49,6 +52,12 @@ export function operationTitle(kind: string, ends: { from: string; to: string; s
       return t("ops.kind.charge", "{scope} charge", ends);
     case "capture":
       return t("ops.kind.capture", "{scope} used held funds", ends);
+    case "book_fill":
+      return t("ops.kind.bookFill", "Order filled in {scope}", ends);
+    case "payout":
+      return t("ops.kind.payout", "{scope} payout", ends);
+    case "refund":
+      return t("ops.kind.refund", "{scope} refund", ends);
     default:
       // A kind the hub adds later is still a legible row: its wire id, never translated.
       return kind || t("ops.kind.unknown", "Operation");

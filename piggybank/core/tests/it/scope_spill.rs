@@ -8,8 +8,10 @@
 
 use domain::{
 	balance::{LedgerAccountKey, TransferCode},
+	error::DomainError,
 	money::{Network, Usdt},
 	scope_ledger::{ClientId, Grant, Grants, LedgerRefusal, MandateOperation, SubjectRef},
+	scope_operations::{PayoutReason, RequestedLine},
 	scopes::{ScopeId, ScopeUnit},
 	users::UserId,
 };
@@ -18,6 +20,7 @@ use piggybank_core::{
 		scope_charges::{self as charges_app, ChargeRequest},
 		scope_ledger::{self as ledger_app, CaptureRequest, ReserveRequest, TransferError, VoidRequest},
 		scope_mandates::{self as mandates_app, GrantRequest},
+		scope_operations::{self as operations_app, OperationPorts, PayoutRequest},
 	},
 	infrastructure::operation_feed::PgOperationFeed,
 	ports::{
@@ -27,6 +30,7 @@ use piggybank_core::{
 		scope_ledger::CaptureTarget,
 	},
 };
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::common::{
@@ -311,4 +315,64 @@ async fn only_the_units_client_publishes_it() {
 	let cheaper = ScopeUnit::new("SA Tokens".into(), "SAT".into(), 5_000).unwrap();
 	ledger_app::publish_unit(&p, &w.client, &w.scope, &cheaper).await.unwrap();
 	assert_eq!(h.scopes.scope(&w.scope).await.unwrap().unwrap().unit, Some(cheaper), "the current rate replaces the last");
+}
+
+#[tokio::test]
+async fn a_refund_of_a_spilled_charge_gives_main_back_first() {
+	let Some(h) = harness().await else { return };
+	let w = world(&h, "100", "30", vec![MandateOperation::Charge, MandateOperation::Spill]).await;
+	let p = ports(&h, &w.grants);
+	let charged = charges_app::charge(&p, &w.client, charge(&w, "50", true)).await.unwrap();
+	assert_eq!(charged.charge.terms().spilled, usdt("20"));
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+
+	let executor = Notify::new();
+	let ops = OperationPorts {
+		base: &p,
+		payouts: &h.store,
+		operations: &h.store,
+		executor: &executor,
+	};
+	let refund = |amount: &str, refund_of: Option<Uuid>| PayoutRequest {
+		scope: w.scope.clone(),
+		from: label("conductor:spent"),
+		lines: vec![RequestedLine {
+			auth_subject: w.subject.clone(),
+			amount: usdt(amount),
+		}],
+		reason: PayoutReason::Refund,
+		subject_ref: subject_ref(),
+		memo: "Lead not delivered".into(),
+		idempotency_key: key(),
+		refund_of,
+	};
+	let charge_id = Some(charged.charge.id().raw());
+	// Room beyond the charge, so the cap and not the account's balance refuses the last refund.
+	deposit(&h, LedgerAccountKey::ScopeAccount(w.scope.clone(), label("conductor:spent")), "10").await;
+	let invalid = |result: Result<_, TransferError>| matches!(result, Err(TransferError::Domain(DomainError::Validation(_))));
+	assert!(invalid(operations_app::payout(&ops, &w.client, refund("1", None)).await), "a refund names its charge");
+	assert!(matches!(
+		operations_app::payout(&ops, &w.client, refund("1", Some(Uuid::new_v4()))).await,
+		Err(TransferError::Domain(DomainError::NotFound { entity: "charge", .. }))
+	));
+
+	// The spill goes back first: all of 15, then the 5 left of it out of 30.
+	let first = operations_app::payout(&ops, &w.client, refund("15", charge_id)).await.unwrap();
+	assert_eq!(first.payout.terms().refund.map(|refund| refund.to_main), Some(usdt("15")));
+	let second = operations_app::payout(&ops, &w.client, refund("30", charge_id)).await.unwrap();
+	assert_eq!(second.payout.terms().refund.map(|refund| refund.to_main), Some(usdt("5")));
+	assert!(
+		invalid(operations_app::payout(&ops, &w.client, refund("5.000000000000000001", charge_id)).await),
+		"past the charge"
+	);
+
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+	assert_eq!(posted(&h, LedgerAccountKey::UserClaim(w.user)).await, usdt("100"));
+	assert_eq!(posted(&h, LedgerAccountKey::ScopeClaim(w.user, w.scope.clone())).await, usdt("25"));
+	assert_eq!(posted(&h, LedgerAccountKey::ScopeAccount(w.scope.clone(), label("conductor:spent"))).await, usdt("15"));
+
+	let feed = PgOperationFeed::new(h.pool.clone()).list_by_user(w.user, 50).await.unwrap();
+	let mut kinds: Vec<&str> = feed.operations.iter().map(Operation::kind).collect();
+	kinds.sort_unstable();
+	assert_eq!(kinds, ["charge", "refund", "refund", "spill", "spill_return", "spill_return"]);
 }

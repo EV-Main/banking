@@ -649,6 +649,10 @@ impl ScopeLedgerService for ScopeLedgerSvc {
 			subject_ref: subject_of(&req.subject_ref)?,
 			memo: req.memo,
 			idempotency_key: req.idempotency_key,
+			refund_of: match req.refund_of_charge.as_str() {
+				"" => None,
+				raw => Some(Uuid::parse_str(raw).map_err(|_| Status::invalid_argument("refund_of_charge is not a charge id"))?),
+			},
 		};
 		let base = self.ports();
 		let recorded = operations_app::payout(&self.operation_ports(&base), &client, parsed)
@@ -1099,6 +1103,8 @@ fn payout_to_proto(recorded: &RecordedPayout) -> pb::ScopePayout {
 			PayoutReason::Approved => pb::PayoutReason::Unspecified,
 		} as i32,
 		operation_id: terms.operation_id.map(|id| id.to_string()).unwrap_or_default(),
+		refund_of_charge: terms.refund.map(|refund| refund.charge.to_string()).unwrap_or_default(),
+		returned_to_main: terms.refund.map(|refund| refund.to_main.to_decimal_string()).unwrap_or_default(),
 	}
 }
 

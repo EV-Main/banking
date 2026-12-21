@@ -162,6 +162,17 @@ pub struct PayoutTerms {
 	/// The approved operation this payout executes; `Some` exactly when the reason is
 	/// [`PayoutReason::Approved`].
 	pub operation_id: Option<uuid::Uuid>,
+	/// The charge a refund gives back; `Some` exactly when the reason is [`PayoutReason::Refund`].
+	pub refund: Option<RefundOf>,
+}
+
+/// A refund's charge, and what of the refund goes on from the compartment to `main`: what the
+/// charge spilled from `main` and no earlier refund of it returned, up to this refund. So
+/// `main`'s money never stays allocated to the scope after the charge that took it is undone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RefundOf {
+	pub charge: uuid::Uuid,
+	pub to_main: Usdt,
 }
 
 /// Money paid out of a scope account into users' compartments in the same scope. ONE linked
@@ -191,6 +202,7 @@ impl ScopePayout {
 					amount: line.amount,
 				})
 				.collect(),
+			to_main: payout.terms.refund.map(|refund| refund.to_main).filter(|to_main| !to_main.is_zero()),
 		});
 		Ok(payout)
 	}
@@ -217,6 +229,19 @@ impl ScopePayout {
 			(PayoutReason::Redemption | PayoutReason::Book | PayoutReason::FeeRebate | PayoutReason::Refund, Some(_)) => {
 				return Err(DomainError::Validation("an automatic payout executes no operation".into()));
 			}
+		}
+		match (terms.reason, terms.refund) {
+			(PayoutReason::Refund, Some(refund)) => {
+				if terms.lines.len() != 1 {
+					return Err(DomainError::Validation("a refund pays the charged user alone".into()));
+				}
+				if refund.to_main > total {
+					return Err(DomainError::Validation("a refund returns to main no more than it pays".into()));
+				}
+			}
+			(PayoutReason::Refund, None) => return Err(DomainError::Validation("a refund names the charge it gives back".into())),
+			(_, Some(_)) => return Err(DomainError::Validation("only a refund names a charge".into())),
+			(_, None) => {}
 		}
 		validate_memo(&terms.memo)?;
 		Ok(Self {
@@ -264,12 +289,14 @@ pub struct PaidLine {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScopePayoutEvent {
 	/// Relay, linked: per line in order, post `Dr scope_account:<scope>:<from_label> / Cr
-	/// scope_claim:<scope>:<user>` for its amount.
+	/// scope_claim:<scope>:<user>` for its amount; then, for a refund, `to_main` on from the
+	/// compartment of its one line to that user's `main`.
 	PaidOut {
 		payout_id: ScopePayoutId,
 		scope: ScopeId,
 		from_label: ScopeAccountLabel,
 		lines: Vec<PaidLine>,
+		to_main: Option<Usdt>,
 	},
 }
 
@@ -1103,6 +1130,7 @@ mod tests {
 			subject_ref: sref(),
 			memo: String::new(),
 			operation_id,
+			refund: None,
 		}
 	}
 

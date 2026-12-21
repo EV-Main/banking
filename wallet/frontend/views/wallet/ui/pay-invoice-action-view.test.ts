@@ -56,6 +56,8 @@ const STUBS = {
   `,
   // The wallet screen chrome pulls in Next's router, which has no place here.
   "@/views/wallet/ui/wallet-chrome": `export const WALLET_CARD = "card";`,
+  // The cache's focus revalidation needs a window this stand-in does not have.
+  "@/views/wallet/model/use-scope-unit": `export const useScopeUnit = () => null;`,
   "@/entities/invoice/api/invoice-client": `
     export const fetchPayableInvoice = async () => ({
       invoice_id: "inv1", scope: "invest", display_name: "Invest", amount: "25", memo: "", state: "open",

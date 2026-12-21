@@ -1127,10 +1127,6 @@
     "en": "Service in {scope}",
     "t": "Dịch vụ trong {scope}"
   },
-  "walletAction.moveAmount": {
-    "en": "Amount, USDT",
-    "t": "Số tiền, USDT"
-  },
   "walletAction.moveAvailable": {
     "en": "Available: {amount}",
     "t": "Khả dụng: {amount}"
@@ -1210,10 +1206,6 @@
   "walletMfe.payInvoice": {
     "en": "Pay invoice",
     "t": "Thanh toán hóa đơn"
-  },
-  "walletMfe.pendingWithdrawal": {
-    "en": "Pending withdrawal",
-    "t": "Đang chờ rút"
   },
   "walletMfe.signedOut": {
     "en": "Sign in to see your wallet",
@@ -1530,5 +1522,25 @@
   "walletMfe.transfer": {
     "en": "Transfer",
     "t": "Chuyển"
+  },
+  "ops.kind.bookFill": {
+    "en": "Order filled in {scope}",
+    "t": "Lệnh đã khớp trong {scope}"
+  },
+  "ops.kind.payout": {
+    "en": "{scope} payout",
+    "t": "Khoản chi trả từ {scope}"
+  },
+  "ops.kind.refund": {
+    "en": "{scope} refund",
+    "t": "Hoàn tiền từ {scope}"
+  },
+  "wallet.filterServices": {
+    "en": "From services",
+    "t": "Từ dịch vụ"
+  },
+  "walletMfe.inWithdrawal": {
+    "en": "{amount} in withdrawal",
+    "t": "{amount} đang rút"
   }
 }

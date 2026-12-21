@@ -6,12 +6,14 @@ import { X } from "lucide-react";
 
 import { Alert, AlertTitle, Button, Card, CardContent, CardHeader, CardTitle } from "@evinvest/uikit";
 
+import type { ScopeUnit } from "@/entities/compartment/lib/units";
 import { ConfirmStep, directForm, IntentErrorAlert, StepupSurface, useIntentFlow, type IntentFlowControls } from "@/features/wallet-intent";
 
 import { intentClientFor } from "../api/wallet-intents";
 import { escapeCloses } from "../lib/escape-closes";
 import { closedAction, type ClosedAction } from "../lib/wallet-result";
 import type { WalletAction } from "../lib/wallet-action";
+import { useCompartments } from "../model/use-compartments";
 import { ActionRoot } from "./action-root";
 import type { ActionFormProps } from "./form-parts";
 import { MandateForm } from "./mandate-form";
@@ -67,12 +69,12 @@ function ActionForm({ props, controls, onCancel }: { props: InPageActionProps; c
  * once, or its step-up opens when the BFF asks for one. Only an unclear outcome or changed
  * terms bring up the terms screen.
  */
-function IntentTransfer({ origin, scope, controls }: { origin: string; scope: string; controls: IntentFlowControls<WalletAction> }) {
+function IntentTransfer({ origin, scope, unit, controls }: { origin: string; scope: string; unit: ScopeUnit | null; controls: IntentFlowControls<WalletAction> }) {
   const t = useT();
   const form = directForm(controls);
   const draft = controls.draft?.kind === "move" ? controls.draft.params : null;
   const done = controls.flow.phase === "done";
-  if (form === null && !done) return <ConfirmStep kind="move" controls={controls} />;
+  if (form === null && !done) return <ConfirmStep kind="move" controls={controls} unit={unit} />;
   const act: TransferAct = {
     busy: form !== null && form.busy,
     error: form && <IntentErrorAlert error={form.error} />,
@@ -115,6 +117,9 @@ export function InPageAction(props: InPageActionProps) {
   // The host hears the answer when the form closes, as the flow then stands.
   const controls = useIntentFlow<WalletAction>(intentClientFor(props.origin), props.onDone);
   const region = useFocusAcrossPhases(controls.flow.phase);
+  const { compartments } = useCompartments(props.origin, null);
+  // Units are a view beside the dollars; terms read before the list arrives show none.
+  const unit = compartments.status === "ready" && props.action !== "withdraw" ? (compartments.list.find((c) => c.scope === props.scope)?.unit ?? null) : null;
   const editing = controls.flow.phase === "editing" || controls.flow.phase === "creating";
   const transfer = props.action === "move" ? directForm(controls) : null;
   const closable = transfer ? !transfer.busy : escapeCloses(controls.flow.phase);
@@ -148,7 +153,7 @@ export function InPageAction(props: InPageActionProps) {
           </CardHeader>
           <CardContent>
             {props.action === "move" && props.scope !== null ? (
-              <IntentTransfer origin={props.origin} scope={props.scope} controls={controls} />
+              <IntentTransfer origin={props.origin} scope={props.scope} unit={unit} controls={controls} />
             ) : editing ? (
               <ActionForm props={props} controls={controls} onCancel={close} />
             ) : controls.flow.phase === "done" ? (
@@ -161,7 +166,7 @@ export function InPageAction(props: InPageActionProps) {
                 </Button>
               </div>
             ) : (
-              <ConfirmStep kind={props.action} controls={controls} />
+              <ConfirmStep kind={props.action} controls={controls} unit={unit} />
             )}
           </CardContent>
         </Card>

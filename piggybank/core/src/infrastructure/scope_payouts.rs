@@ -13,7 +13,7 @@ use domain::{
 	error::DomainError,
 	money::Usdt,
 	scope_ledger::{ClientId, SubjectRef},
-	scope_operations::{PaidLine, PayoutLine, PayoutReason, PayoutTerms, ScopePayout, ScopePayoutEvent, ScopePayoutId},
+	scope_operations::{PaidLine, PayoutLine, PayoutReason, PayoutTerms, RefundOf, ScopePayout, ScopePayoutEvent, ScopePayoutId},
 	scopes::{MoveState, ScopeAccountLabel, ScopeId},
 	users::UserId,
 };
@@ -28,7 +28,7 @@ use crate::{
 	},
 	ports::{
 		scope_ledger::{HoldUser, Recorded, RequestKey, TransferError},
-		scope_operations::{OutflowFacts, PayoutAdmission, PayoutStore, RecordedPayout, ResolvedUser},
+		scope_operations::{OutflowFacts, PayoutAdmission, PayoutStore, RecordedPayout, RefundedCharge, ResolvedUser},
 	},
 };
 
@@ -106,12 +106,26 @@ pub(crate) async fn scope_out_24h(conn: &mut PgConnection, scope: &ScopeId) -> R
 	sum(&amounts, "scope outflow in 24 h")
 }
 
-type PayoutRow = (Uuid, String, String, String, String, String, String, Option<Uuid>, String, Option<String>, i64);
+type PayoutRow = (
+	Uuid,
+	String,
+	String,
+	String,
+	String,
+	String,
+	String,
+	Option<Uuid>,
+	Option<Uuid>,
+	Option<String>,
+	String,
+	Option<String>,
+	i64,
+);
 
 macro_rules! select_payout {
 	($tail:literal) => {
 		concat!(
-			"SELECT id, client_id, scope, from_label, reason, subject_ref, memo, operation_id, state, failure_reason, EXTRACT(EPOCH FROM created_at)::BIGINT ",
+			"SELECT id, client_id, scope, from_label, reason, subject_ref, memo, operation_id, refund_of, to_main, state, failure_reason, EXTRACT(EPOCH FROM created_at)::BIGINT ",
 			"FROM scope_payouts ",
 			$tail
 		)
@@ -136,7 +150,7 @@ async fn payout_lines(conn: &mut PgConnection, id: Uuid) -> Result<Vec<PayoutLin
 }
 
 async fn recorded_payout(conn: &mut PgConnection, row: PayoutRow) -> Result<RecordedPayout, DomainError> {
-	let (id, client, scope, from, reason, subject_ref, memo, operation_id, state, failure_reason, created_at) = row;
+	let (id, client, scope, from, reason, subject_ref, memo, operation_id, refund_of, to_main, state, failure_reason, created_at) = row;
 	let corrupt = |e: DomainError| DomainError::Repository(format!("scope payout {id}: {e}"));
 	let terms = PayoutTerms {
 		client: ClientId::parse(&client).map_err(corrupt)?,
@@ -147,6 +161,14 @@ async fn recorded_payout(conn: &mut PgConnection, row: PayoutRow) -> Result<Reco
 		subject_ref: SubjectRef::parse(&subject_ref).map_err(corrupt)?,
 		memo,
 		operation_id,
+		refund: match (refund_of, to_main) {
+			(Some(charge), Some(raw)) => Some(RefundOf {
+				charge,
+				to_main: amount("refund to main", &raw)?,
+			}),
+			(None, None) => None,
+			_ => return Err(corrupt(DomainError::Validation("refund_of and to_main set apart".into()))),
+		},
 	};
 	Ok(RecordedPayout {
 		payout: ScopePayout::restore(ScopePayoutId::from_raw(id), terms).map_err(corrupt)?,
@@ -169,13 +191,43 @@ pub(crate) async fn payout_on(conn: &mut PgConnection, id: Uuid) -> Result<Optio
 	}
 }
 
+type RefundedRow = (Uuid, String, String, String, String, String, String, String);
+
+/// Charge `id` locked for a refund of it, with what its refunds not failed gave back so far.
+async fn refunded_charge(conn: &mut PgConnection, id: Uuid) -> Result<Option<RefundedCharge>, DomainError> {
+	let row: Option<RefundedRow> = sqlx::query_as(
+		"SELECT c.user_id, c.client_id, c.scope, c.amount, c.spilled, c.state, \
+		        COALESCE((SELECT sum(p.total::numeric) FROM scope_payouts p WHERE p.refund_of = c.id AND p.state <> 'failed'), 0)::text, \
+		        COALESCE((SELECT sum(p.to_main::numeric) FROM scope_payouts p WHERE p.refund_of = c.id AND p.state <> 'failed'), 0)::text \
+		   FROM scope_charges c WHERE c.id = $1 FOR UPDATE OF c",
+	)
+	.bind(id)
+	.fetch_optional(&mut *conn)
+	.await
+	.map_err(repo_err)?;
+	let Some((user, client, scope, charged, spilled, state, refunded, returned)) = row else {
+		return Ok(None);
+	};
+	let corrupt = |e: DomainError| DomainError::Repository(format!("scope charge {id}: {e}"));
+	Ok(Some(RefundedCharge {
+		user: UserId::from_raw(user),
+		client: ClientId::parse(&client).map_err(corrupt)?,
+		scope: ScopeId::parse(&scope).map_err(corrupt)?,
+		amount: amount("charge", &charged)?,
+		spilled: amount("charge spill", &spilled)?,
+		state: MoveState::parse(&state).map_err(corrupt)?,
+		refunded: amount("charge refunds", &refunded)?,
+		returned_to_main: amount("charge refunds to main", &returned)?,
+	}))
+}
+
 /// Write a payout, its lines and its chain's event. Returns its creation time, unix seconds.
 pub(crate) async fn insert_payout(conn: &mut PgConnection, payout: &mut ScopePayout) -> Result<i64, DomainError> {
 	let terms = payout.terms().clone();
 	let recipients = i32::try_from(terms.lines.len()).map_err(|_| DomainError::Validation("too many payout lines".into()))?;
 	let created_at: i64 = sqlx::query_scalar(
-		"INSERT INTO scope_payouts (id, client_id, scope, from_label, total, recipients, reason, operation_id, subject_ref, memo) \
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING EXTRACT(EPOCH FROM created_at)::BIGINT",
+		"INSERT INTO scope_payouts (id, client_id, scope, from_label, total, recipients, reason, operation_id, subject_ref, memo, refund_of, to_main) \
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING EXTRACT(EPOCH FROM created_at)::BIGINT",
 	)
 	.bind(payout.id().raw())
 	.bind(terms.client.as_str())
@@ -187,6 +239,8 @@ pub(crate) async fn insert_payout(conn: &mut PgConnection, payout: &mut ScopePay
 	.bind(terms.operation_id)
 	.bind(terms.subject_ref.as_str())
 	.bind(&terms.memo)
+	.bind(terms.refund.map(|refund| refund.charge))
+	.bind(terms.refund.map(|refund| refund.to_main.base_units().to_string()))
 	.fetch_one(&mut *conn)
 	.await
 	.map_err(repo_err)?;
@@ -234,6 +288,7 @@ impl PayoutStore for PgScopeLedger {
 		terms: &str,
 		from: &ScopeAccountLabel,
 		subjects: &[String],
+		refund_of: Option<Uuid>,
 		admission: &dyn PayoutAdmission,
 	) -> Result<Recorded<RecordedPayout>, TransferError> {
 		let mut tx = self.pool().begin().await.map_err(repo_err)?;
@@ -252,6 +307,10 @@ impl PayoutStore for PgScopeLedger {
 			destination_owner: None,
 			destination_scope: None,
 			live_operations: 0,
+			refunded: match refund_of {
+				Some(charge) => refunded_charge(&mut tx, charge).await?,
+				None => None,
+			},
 		};
 		// The lock every spender of the account takes, so the spendable the admission reads
 		// cannot be spent twice.
@@ -327,6 +386,7 @@ async fn redrive_one(pool: &PgPool, id: Uuid) -> Result<bool, DomainError> {
 				amount: line.amount,
 			})
 			.collect(),
+		to_main: terms.refund.map(|refund| refund.to_main).filter(|to_main| !to_main.is_zero()),
 	};
 	let payload = serde_json::to_string(&event).map_err(|e| DomainError::Repository(e.to_string()))?;
 	outbox::insert_event(&mut tx, Uuid::new_v4(), ScopePayout::NAME, id, ScopePayoutEvent::KIND, &payload, true).await?;

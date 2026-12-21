@@ -5,11 +5,11 @@ import { useId, type ReactNode } from "react";
 import { Button, Card, CardContent, CardHeader, CardTitle, ResourceError, Skeleton } from "@evinvest/uikit";
 
 import { MAIN } from "@/entities/compartment/lib/move";
+import { inUnits } from "@/entities/compartment/lib/units";
 import { zonePagePath } from "@/shared/config/base-path";
 import { formatUsd, fromBaseUnits, toBaseUnits } from "@/shared/lib/money";
 
 import type { WalletBalance, WalletCompartment } from "../lib/parse";
-import { inUnits } from "../lib/units";
 import type { WalletAction } from "../lib/wallet-action";
 import { useWalletData } from "../model/use-wallet-data";
 import { BalanceRows } from "./balance-rows";
@@ -36,7 +36,8 @@ function Wallets({ balance, compartments, scope, actions }: { balance: WalletBal
   const total = fromBaseUnits([balance.available, balance.pendingWithdrawal, ...shown.map((c) => c.total)].reduce((sum, usd) => sum + toBaseUnits(usd), 0n));
   return (
     <>
-      <div className="flex flex-col gap-4 @md:flex-row @md:items-end @md:justify-between">
+      {/* Both directions are variants: a host's own `flex-col` would outrank `@md:flex-row` from the element's lower layer. */}
+      <div className="flex gap-4 @max-md:flex-col @md:items-end @md:justify-between">
         <div className="flex flex-col">
           <span className="text-xs text-ink-soft">{t("walletMfe.total", "Total")}</span>
           <span className="text-3xl font-semibold tabular-nums text-ink">{formatUsd(total, locale)}</span>

@@ -5528,17 +5528,17 @@
           "id": {
             "type": "string",
             "title": "id",
-            "description": "Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the\n on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:` and the\n draw's id for a spill, `\u003chold\u003e:\u003cversion\u003e` for a capture."
+            "description": "Unique within the feed: the aggregate UUID for a withdrawal, a move or a charge, the\n on-chain `tx_ref` for a deposit (which has no surrogate id), `spill:`/`return:`/`refund:`\n and the draw's or the refund's id for a spill, `\u003chold\u003e:\u003cversion\u003e` for a capture or a book\n fill, the payout's id for a payout or a refund."
           },
           "kind": {
             "type": "string",
             "title": "kind",
-            "description": "deposit | withdrawal | move (the caller's own, between `main` and a compartment) |\n spill (what a draw the caller started took from `main` into the compartment) |\n spill_return (what a released hold gave back of it) | charge (a scope's service charging\n the compartment) | capture (a scope's service taking held money from it)."
+            "description": "deposit | withdrawal | move (the caller's own, between `main` and a compartment) |\n spill (what a draw the caller started took from `main` into the compartment) |\n spill_return (what a released hold or a refund gave back of it) | charge (a scope's service\n charging the compartment) | capture (a scope's service taking held money from it) |\n book_fill (another user's held money filled into it) | payout (a scope paying into it) |\n refund (a scope giving a charge back into it)."
           },
           "state": {
             "type": "string",
             "title": "state",
-            "description": "Lifecycle, per kind. deposit: always `credited` (the row exists only once the\n watcher has confirmed it). withdrawal: queued | processing | completed | failed |\n cancelled. move, spill, charge: pending | posted | failed. spill_return, capture: posted."
+            "description": "Lifecycle, per kind. deposit: always `credited` (the row exists only once the\n watcher has confirmed it). withdrawal: queued | processing | completed | failed |\n cancelled. move, spill, charge, payout, refund, a refund's spill_return: pending | posted |\n failed. A released hold's spill_return, capture, book_fill: posted."
           },
           "created_at": {
             "type": [
@@ -5582,7 +5582,7 @@
           "scope": {
             "type": "string",
             "title": "scope",
-            "description": "The wallet compartment the row belongs to: `main` for deposits and withdrawals, the\n compartment that is not `main` for every other kind. A client in scope mode keeps only\n the rows whose `scope` is its own. Scope payouts into the compartment are not in this\n feed."
+            "description": "The wallet compartment the row belongs to: `main` for deposits and withdrawals, the\n compartment that is not `main` for every other kind. A client in scope mode keeps only\n the rows whose `scope` is its own."
           },
           "from_scope": {
             "type": "string",
@@ -5595,12 +5595,12 @@
           "memo": {
             "type": "string",
             "title": "memo",
-            "description": "charge only — the service's words for it, plain text"
+            "description": "charge, payout, refund — the service's words for it, plain text"
           }
         },
         "title": "Operation",
         "additionalProperties": false,
-        "description": "One row of the timeline. `kind` is the discriminator — it decides which of the\n remaining fields carry a value; the rest are empty. Deliberately flat rather than a\n oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat\n message with a documented discriminator survives the pipeline unambiguously.\n\n | field        | deposit | withdrawal  | move, spill, spill_return | charge | capture |\n | ------------ | ------- | ----------- | ------------------------- | ------ | ------- |\n | amount       | ✓       | ✓ (gross)   | ✓                         | ✓      | ✓       |\n | fee          |         | ✓           |                           |        |         |\n | net_amount   |         | ✓           |                           |        |         |\n | network      | ✓       | ✓           |                           |        |         |\n | address      |         | ✓           |                           |        |         |\n | tx_ref       | ✓       | ✓ at settle |                           |        |         |\n | from_scope   |         |             | ✓                         |        |         |\n | to_scope     |         |             | ✓                         |        |         |\n | memo         |         |             |                           | ✓      |         |"
+        "description": "One row of the timeline. `kind` is the discriminator — it decides which of the\n remaining fields carry a value; the rest are empty. Deliberately flat rather than a\n oneof: the whole surface is projected to TypeScript through OpenAPI, where a flat\n message with a documented discriminator survives the pipeline unambiguously.\n\n | field        | deposit | withdrawal  | move, spill, spill_return | charge, payout, refund | capture, book_fill |\n | ------------ | ------- | ----------- | ------------------------- | ---------------------- | ------------------ |\n | amount       | ✓       | ✓ (gross)   | ✓                         | ✓                      | ✓                  |\n | fee          |         | ✓           |                           |                        |                    |\n | net_amount   |         | ✓           |                           |                        |                    |\n | network      | ✓       | ✓           |                           |                        |                    |\n | address      |         | ✓           |                           |                        |                    |\n | tx_ref       | ✓       | ✓ at settle |                           |                        |                    |\n | from_scope   |         |             | ✓                         |                        |                    |\n | to_scope     |         |             | ✓                         |                        |                    |\n | memo         |         |             |                           | ✓                      |                    |"
       },
       "banking.v1.OperationList": {
         "type": "object",

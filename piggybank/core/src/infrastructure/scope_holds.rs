@@ -287,7 +287,8 @@ impl HoldStore for PgScopeLedger {
 		if let Some(captured) = after.captured.checked_sub(before.captured).filter(|captured| !captured.is_zero()) {
 			scope_mandates::record_capture(&mut tx, hold_id, after.version, hold.terms(), captured).await?;
 			if matches!(target, Some(CaptureTarget::User(_))) {
-				scope_mandates::record_book_fill(&mut tx, hold_id, after.version, hold.terms(), captured).await?;
+				let to = facts.destination_user.as_ref().expect("a capture into a user is admitted only for one banking knows");
+				scope_mandates::record_book_fill(&mut tx, hold_id, after.version, hold.terms(), to.id, captured).await?;
 			}
 		}
 		if !insert_request(&mut tx, &key, terms, &hold_id.to_string()).await? {
