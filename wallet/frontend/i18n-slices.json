@@ -119,6 +119,10 @@
       "ui.kycLevel"
     ],
     "app/[locale]/cabinet/(host)/wallet/activity/page.tsx": [
+      "approval.expiry.days",
+      "approval.expiry.hours",
+      "approval.expiry.minutes",
+      "approval.expiry.passed",
       "ops.day.today",
       "ops.day.todayInline",
       "ops.day.undated",
@@ -142,6 +146,7 @@
       "wallet.chain.trc20",
       "wallet.chain.unknown",
       "wallet.destinationCaps",
+      "wallet.heldUntil",
       "wallet.networkCaps",
       "wallet.newDeposit",
       "wallet.noActivity",

@@ -751,6 +751,10 @@
     "en": "~{amount} USDT exceeds instant {network} liquidity and will be queued until the network is topped up.",
     "t": "~{amount} USDT vượt quá thanh khoản tức thì của {network} và sẽ được xếp hàng cho tới khi mạng được nạp thêm."
   },
+  "wallet.heldUntil": {
+    "en": "held until {time}",
+    "t": "tạm giữ đến {time}"
+  },
   "wallet.minInstantQueued": {
     "en": "Min {min} USDT · instant {network} {instant} · rest queued",
     "t": "Tối thiểu {min} USDT · {network} tức thì {instant} · phần còn lại xếp hàng"

@@ -500,6 +500,11 @@ async fn a_first_seen_address_is_held_queued_until_its_release() {
 		.await
 		.unwrap();
 	assert!(release, "release_at is recorded about an hour out");
+	let now = jiff::Timestamp::now().as_second();
+	let shown = first.release_at().expect("the answer to the request carries the hold");
+	assert!((now + 3500..=now + 3700).contains(&shown), "release_at is shown about an hour out, got {shown} at {now}");
+	let listed = h.withdrawals.list_by_user(user).await.unwrap();
+	assert_eq!(listed[0].release_at(), Some(shown), "and the list reads it back");
 
 	// A second one to the same still-held address waits as well.
 	let second = screened_to(&h, user, "50", &to, 3600).await.unwrap();
@@ -581,7 +586,8 @@ async fn every_screened_withdrawal_tells_the_owner_and_a_new_address_says_so() {
 	assert_eq!(first.len(), 1, "one notice per withdrawal");
 	let (topic, kind, link, body) = &first[0];
 	assert_eq!((topic.as_str(), kind.as_str(), link.as_str()), ("bank:wallet-security", "withdrawal_new_address", "/wallet"));
-	assert!(body.contains(to.as_str()) && body.contains("50 USDT"), "{body}");
+	assert!(body.contains(to.as_str()), "{body}");
+	assert!(body.contains("50 USDT"), "{body}");
 	let second = notices(released.id()).await;
 	assert_eq!(second[0].1, "withdrawal_requested", "a known address is an ordinary withdrawal notice");
 	h.drain().await;
@@ -760,6 +766,48 @@ async fn evm_addresses_are_one_book_entry_whatever_their_letter_case() {
 		.unwrap();
 	assert_eq!(rows, 1, "one destination, one entry");
 	assert_eq!(second.state(), WithdrawalState::Queued, "and the respelled one is still held, not 'known and released'");
+	h.drain().await;
+}
+
+#[tokio::test]
+async fn ton_spellings_are_one_book_entry_and_cancelling_forgets_it_whatever_the_spelling() {
+	let Some(h) = harness().await else { return };
+	let user = active_user(&h).await;
+	let network = Network::Ton;
+	deposit(&h, user, network, "200").await;
+	let account: tonlib_core::TonAddress = destination(network).as_str().parse().unwrap();
+	let spellings = [
+		account.to_hex(),
+		account.to_base64_std_flags(true, false),
+		account.to_base64_std_flags(false, false),
+		account.to_base64_url_flags(true, false),
+		account.to_base64_url_flags(false, false),
+	];
+	assert!(spellings.iter().collect::<std::collections::HashSet<_>>().len() > 1, "the spellings differ as text");
+	let mut held = Vec::new();
+	for spelling in &spellings {
+		let to = WalletAddress::parse(network, spelling).unwrap();
+		let w = screened_to(&h, user, "20", &to, 3600).await.unwrap();
+		assert_eq!(w.state(), WithdrawalState::Queued, "{spelling} is still held, not 'known and released'");
+		held.push(w);
+	}
+	let book: Vec<String> = sqlx::query_scalar("SELECT address FROM withdrawal_addresses WHERE user_id = $1")
+		.bind(user.raw())
+		.fetch_all(&h.pool)
+		.await
+		.unwrap();
+	assert_eq!(book, [account.to_hex()], "one destination, one entry, keyed raw");
+
+	let relay = h.notify.as_ref();
+	for w in held {
+		withdrawal_app::cancel_withdrawal(h.withdrawals.as_ref(), relay, w.id(), user).await.unwrap();
+	}
+	let left: i64 = sqlx::query_scalar("SELECT count(*) FROM withdrawal_addresses WHERE user_id = $1")
+		.bind(user.raw())
+		.fetch_one(&h.pool)
+		.await
+		.unwrap();
+	assert_eq!(left, 0, "every request cancelled unreleased takes the destination back out");
 	h.drain().await;
 }
 

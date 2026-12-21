@@ -129,6 +129,9 @@ message Withdrawal {
   string net_amount = 6;  // amount − fee, the amount sent on-chain
   string state = 7;       // queued | processing | completed | failed | cancelled
   string tx_ref = 8;      // on-chain reference once settled (empty otherwise)
+  // Unix seconds before which a withdrawal to a first-seen address is not sent; absent when
+  // the destination was never held. It stays set after the time has passed.
+  optional int64 release_at = 9;
 }
 
 message WithdrawalList {

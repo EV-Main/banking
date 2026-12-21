@@ -2766,6 +2766,13 @@ export type BankingV1Withdrawal = {
      * on-chain reference once settled (empty otherwise)
      */
     tx_ref?: string;
+    /**
+     * release_at
+     *
+     * Unix seconds before which a withdrawal to a first-seen address is not sent; absent when
+     * the destination was never held. It stays set after the time has passed.
+     */
+    release_at?: number | string | null;
 };
 
 /**

@@ -33,6 +33,8 @@ use crate::{
 	users::UserId,
 };
 
+const TREASURY_WIRE: &str = "treasury";
+
 /// A unique withdrawal id (UUID). Minted by the application layer.
 pub type WithdrawalId = Id<WithdrawalTag>;
 /// Phantom tag making [`WithdrawalId`] a distinct, incompatible identity type.
@@ -59,9 +61,6 @@ pub enum WithdrawalSource {
 	/// the same of the row).
 	Treasury { payment: PaymentId },
 }
-
-const TREASURY_WIRE: &str = "treasury";
-
 impl WithdrawalSource {
 	/// The stored/wire discriminant.
 	pub fn as_wire(&self) -> String {
@@ -221,6 +220,7 @@ pub struct Withdrawal {
 	fee: Usdt,
 	state: WithdrawalState,
 	tx_ref: Option<TxRef>,
+	release_at: Option<i64>,
 	pending: Vec<WithdrawalEvent>,
 }
 
@@ -254,6 +254,7 @@ impl Withdrawal {
 			fee,
 			state: WithdrawalState::Queued,
 			tx_ref: None,
+			release_at: None,
 			pending: Vec::new(),
 		};
 		withdrawal.pending.push(WithdrawalEvent::Requested {
@@ -269,7 +270,7 @@ impl Withdrawal {
 
 	/// Reconstitute from the store. Raises no events.
 	#[allow(clippy::too_many_arguments)]
-	pub fn rehydrate(id: WithdrawalId, source: WithdrawalSource, network: Network, address: WalletAddress, amount: Usdt, fee: Usdt, state: WithdrawalState, tx_ref: Option<TxRef>) -> Self {
+	pub fn rehydrate(id: WithdrawalId, source: WithdrawalSource, network: Network, address: WalletAddress, amount: Usdt, fee: Usdt, state: WithdrawalState, tx_ref: Option<TxRef>, release_at: Option<i64>) -> Self {
 		Self {
 			id,
 			source,
@@ -279,6 +280,7 @@ impl Withdrawal {
 			fee,
 			state,
 			tx_ref,
+			release_at,
 			pending: Vec::new(),
 		}
 	}
@@ -393,6 +395,12 @@ impl Withdrawal {
 
 	pub fn address(&self) -> &WalletAddress {
 		&self.address
+	}
+
+	/// Unix seconds before which the dispatcher does not send it; only what the store holds, so
+	/// a freshly requested aggregate carries none.
+	pub fn release_at(&self) -> Option<i64> {
+		self.release_at
 	}
 
 	pub fn amount(&self) -> Usdt {
