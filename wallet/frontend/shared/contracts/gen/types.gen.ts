@@ -2251,8 +2251,8 @@ export type BankingV1ScopePolicy = {
     /**
      * caller_eligible
      *
-     * Whether the CALLER may move money in right now: they meet `min_kyc_level` and are at
-     * least level 1 — the UI's reason to offer the move or to point at verification instead.
+     * Whether the CALLER meets `min_kyc_level` right now — the UI's reason to offer the
+     * move or to point at verification instead.
      */
     caller_eligible?: boolean;
     /**
@@ -2280,12 +2280,6 @@ export type BankingV1ScopePolicy = {
      * rolling 24 h
      */
     auto_transfer_24h?: string;
-    /**
-     * caller_kyc_level
-     *
-     * The caller's KYC level, as banking mirrors it — the one the limits above are read at.
-     */
-    caller_kyc_level?: number;
     /**
      * kyc_limits
      *

@@ -188,8 +188,8 @@ service CompartmentService {
   // Move money between `main` and one scope compartment — exactly one side is `main`.
   // Moving IN is checked against the scope's policy: FAILED_PRECONDITION with the
   // failed rule (`kyc_level`, `max_per_move`, `max_moved_in_24h`, `max_balance`) when
-  // it does not pass. The per-move and 24 h limits are those of the caller's KYC level,
-  // and level 0 moves nothing in. Beside the refusal, as response metadata:
+  // it does not pass. The per-move and 24 h limits are those of the caller's KYC level.
+  // Beside the refusal, as response metadata:
   // `ev-limit` — the limit the move is over (decimal USDT) — and `ev-required-kyc-level` —
   // the level the scope asks for, or for a limit the lowest level that admits this same
   // move; absent when no level would. Moving OUT is never limited by policy, only by what is available
@@ -298,8 +298,8 @@ message ScopePolicy {
   // Ceiling on the compartment's total, applied ONLY to the user's own MoveFunds in —
   // payouts, captures and refunds into the compartment are never refused for it.
   string max_balance = 5;
-  // Whether the CALLER may move money in right now: they meet `min_kyc_level` and are at
-  // least level 1 — the UI's reason to offer the move or to point at verification instead.
+  // Whether the CALLER meets `min_kyc_level` right now — the UI's reason to offer the
+  // move or to point at verification instead.
   bool caller_eligible = 6;
   int64 updated_at = 7;         // unix seconds
   // Automatic ceilings, per (service client, scope): past them a payout or transfer
@@ -307,11 +307,9 @@ message ScopePolicy {
   string auto_payout_per_op = 8;
   string auto_payout_24h = 9;     // rolling 24 h
   string auto_transfer_24h = 10;  // rolling 24 h
-  // The caller's KYC level, as banking mirrors it — the one the limits above are read at.
-  uint32 caller_kyc_level = 11;
   // The limits of every level that may move money in, lowest first; empty for a scope closed
   // to moves in.
-  repeated KycMoveLimits kyc_limits = 12;
+  repeated KycMoveLimits kyc_limits = 11;
 }
 
 // What a user at `kyc_level` may move into a scope. Decimal USDT; an empty limit means none.

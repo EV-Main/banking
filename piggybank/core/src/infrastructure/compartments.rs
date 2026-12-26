@@ -20,7 +20,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-	infrastructure::{claims::TxReads, outbox, outflow},
+	infrastructure::{claims::TxReads, outbox, outflow, scope_events::CLOSED_UNTIL_SET_KYC},
 	ports::compartments::{CompartmentStore, InFlight, MoveAdmission, MoveError, MoveOutcome, RecordedMove, ScopeRecord},
 };
 
@@ -150,16 +150,26 @@ fn raised_limits(levels: Vec<i32>, per_move: &[String], per_24h: &[String]) -> R
 
 fn scope_record(row: ScopeRow) -> Result<ScopeRecord, DomainError> {
 	let id = row.id;
+	// The table's CHECKs keep an unreadable limit out. Should one get past them, only this scope
+	// closes to money in: failing the read would take every user's balance down with it, since
+	// they all sum over the scope list.
+	let (min_kyc_level, raised_limits) = match raised_limits(row.raised_levels, &row.raised_per_move, &row.raised_24h) {
+		Ok(raised) => (row.min_kyc_level, raised),
+		Err(err) => {
+			tracing::error!(scope = %id, "unreadable scope_kyc_limits, the scope is closed to money in: {err}");
+			(CLOSED_UNTIL_SET_KYC, Vec::new())
+		}
+	};
 	let corrupt = |what: &str, e: DomainError| DomainError::Repository(format!("scope {id}: {what}: {e}"));
 	Ok(ScopeRecord {
 		id: ScopeId::parse(&id).map_err(|e| corrupt("id", e))?,
 		state: ScopeState::parse(&row.state).map_err(|e| corrupt("state", e))?,
 		display_name: row.display_name,
 		policy: ScopePolicy {
-			min_kyc_level: u32::try_from(row.min_kyc_level).map_err(|_| DomainError::Repository(format!("scope {id}: negative min_kyc_level")))?,
+			min_kyc_level: u32::try_from(min_kyc_level).map_err(|_| DomainError::Repository(format!("scope {id}: negative min_kyc_level")))?,
 			max_per_move: limit("max_per_move", row.max_per_move)?,
 			max_moved_in_24h: limit("max_moved_in_24h", row.max_moved_in_24h)?,
-			raised_limits: raised_limits(row.raised_levels, &row.raised_per_move, &row.raised_24h).map_err(|e| corrupt("raised limits", e))?,
+			raised_limits,
 			max_balance: limit("max_balance", row.max_balance)?,
 			auto_payout_per_op: amount("auto_payout_per_op", &row.auto_payout_per_op)?,
 			auto_payout_24h: amount("auto_payout_24h", &row.auto_payout_24h)?,
@@ -435,4 +445,42 @@ pub async fn redrive_stale_moves(pool: &PgPool, older_than: Duration) -> Result<
 		}
 	})
 	.await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn row(raised_24h: &str) -> ScopeRow {
+		ScopeRow {
+			id: "sa".into(),
+			state: "active".into(),
+			display_name: "SA".into(),
+			min_kyc_level: 1,
+			max_per_move: Some("1000".into()),
+			max_moved_in_24h: Some("5000".into()),
+			max_balance: None,
+			auto_payout_per_op: "1".into(),
+			auto_payout_24h: "1".into(),
+			auto_transfer_per_op: "1".into(),
+			auto_transfer_24h: "1".into(),
+			scope_budget_24h: "1".into(),
+			raised_levels: vec![2],
+			raised_per_move: vec!["2000".into()],
+			raised_24h: vec![raised_24h.into()],
+			policy_updated_at: 0,
+			unit_name: None,
+			unit_symbol: None,
+			unit_micros: None,
+		}
+	}
+
+	/// One unreadable limit must not take the scope list — every user's balance read — down.
+	#[test]
+	fn an_unreadable_limit_closes_its_own_scope_and_no_read() {
+		assert!(scope_record(row("9000")).unwrap().policy.admits_move_in(1));
+		let read = scope_record(row(&"9".repeat(40))).expect("the scope still reads");
+		assert!(!read.policy.admits_move_in(3), "no level moves money in on limits nobody could read");
+		assert_eq!(read.policy.limits_by_level().count(), 0);
+	}
 }

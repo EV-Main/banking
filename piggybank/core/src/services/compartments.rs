@@ -300,7 +300,6 @@ fn policy_to_proto(scope: &ScopeRecord, caller_kyc_level: u32) -> pb::ScopePolic
 		auto_payout_per_op: policy.auto_payout_per_op.to_decimal_string(),
 		auto_payout_24h: policy.auto_payout_24h.to_decimal_string(),
 		auto_transfer_24h: policy.auto_transfer_24h.to_decimal_string(),
-		caller_kyc_level,
 		kyc_limits: policy
 			.limits_by_level()
 			.map(|(kyc_level, limits)| pb::KycMoveLimits {

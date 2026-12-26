@@ -23,7 +23,7 @@ use crate::{
 	balance::LedgerAccountKey,
 	error::DomainError,
 	money::Usdt,
-	users::{KYC_LEVEL_VERIFIED, MAX_KYC_LEVEL, UserId},
+	users::{MAX_KYC_LEVEL, UserId},
 };
 
 /// The root scope's id. Never a row of the scope registry: it is the user's own wallet.
@@ -438,21 +438,15 @@ pub struct MoveInFacts {
 }
 
 impl ScopePolicy {
-	/// Whether `kyc_level` meets the scope's own floor — for paying its invoices and for a
-	/// spill. The user's own move in asks [`Self::admits_move_in`].
+	/// Whether `kyc_level` meets the scope's floor. Money going in asks [`Self::admits_move_in`].
 	pub fn admits_kyc(&self, kyc_level: u32) -> bool {
 		kyc_level >= self.min_kyc_level
 	}
 
-	/// The level a user's own move in needs: the scope's floor, and never below verified — an
-	/// unverified user moves nothing in, whatever the row says.
-	pub fn move_in_floor(&self) -> u32 {
-		self.min_kyc_level.max(KYC_LEVEL_VERIFIED)
-	}
-
-	/// Whether a user at `kyc_level` may move money in at all.
+	/// Whether money of a user at `kyc_level` may go in at all — the one question for the user's
+	/// own move and for a spill under a mandate, so the two cannot drift apart.
 	pub fn admits_move_in(&self, kyc_level: u32) -> bool {
-		kyc_level >= self.move_in_floor()
+		self.admits_kyc(kyc_level)
 	}
 
 	/// The limits a user at `kyc_level` is held to: those of the highest raised level they
@@ -474,14 +468,14 @@ impl ScopePolicy {
 	/// The limits of every level that may move money in, lowest first; empty for a scope closed
 	/// to moves in.
 	pub fn limits_by_level(&self) -> impl Iterator<Item = (u32, MoveLimits)> + '_ {
-		(self.move_in_floor()..=MAX_KYC_LEVEL).map(|level| (level, self.limits_at(level)))
+		(self.min_kyc_level..=MAX_KYC_LEVEL).map(|level| (level, self.limits_at(level)))
 	}
 
 	/// The first rule a move in breaks, in the order the wire documents them.
 	pub fn admit_move_in(&self, facts: MoveInFacts) -> Result<(), MoveDenied> {
 		if !self.admits_move_in(facts.kyc_level) {
 			return Err(MoveDenied {
-				required_kyc_level: Some(self.move_in_floor()).filter(|floor| *floor <= MAX_KYC_LEVEL),
+				required_kyc_level: Some(self.min_kyc_level).filter(|floor| *floor <= MAX_KYC_LEVEL),
 				..MoveRefusal::KycLevel.into()
 			});
 		}
@@ -754,14 +748,16 @@ mod tests {
 			..policy()
 		};
 		assert_eq!(open.admit_move_in(facts(1, "1000000", "1000000", "1000000")), Ok(()), "no limit is no limit");
+		assert_eq!(open.admit_move_in(facts(0, "1", "0", "0")), Ok(()), "a row that asks for no level admits every level");
+		assert_eq!(open.limits_by_level().map(|(level, _)| level).collect::<Vec<_>>(), [0, 1, 2, 3]);
 		assert_eq!(
-			refused(&open, facts(0, "1", "0", "0")),
+			refused(&p, facts(0, "1", "0", "0")),
 			MoveDenied {
 				reason: MoveRefusal::KycLevel,
 				limit: None,
 				required_kyc_level: Some(1)
 			},
-			"level 0 moves nothing in, even where the row asks for no level"
+			"the row's own floor, and the level it asks for"
 		);
 	}
 

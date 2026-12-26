@@ -404,6 +404,50 @@ async fn apply_proposed_kyc_limits(h: &Harness, scope: &ScopeId) {
 	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&h.pool).await.unwrap();
 }
 
+/// Migration 0077 on its own changes no decision: a scope that asks for no level still takes
+/// level 0's money in.
+#[tokio::test]
+async fn an_empty_limits_table_changes_no_decision() {
+	let Some(h) = harness().await else { return };
+	let scope = own_scope(&h).await;
+	let user = funded_user(&h, "10").await;
+	common::set_kyc_level(&h.pool, user, 0).await;
+	assert!(compartments_app::get_scope_policy(&ports(&h), user, &scope).await.unwrap().caller_eligible);
+	move_funds(&h, user, "main", scope.as_str(), "1", &key()).await.expect("the row asks for no level");
+}
+
+/// What the code could not read, or what would give a level a daily limit under its own
+/// per-move limit, never gets into the table.
+#[tokio::test]
+async fn the_limits_table_refuses_rows_the_reader_could_not_serve() {
+	let Some(h) = harness().await else { return };
+	let scope = own_scope(&h).await;
+	let digits = |n: usize| "9".repeat(n);
+	for (per_move, per_24h) in [
+		("1".to_owned(), digits(31)),
+		(digits(31), digits(31)),
+		("0".to_owned(), "1".to_owned()),
+		("1.5".to_owned(), "2".to_owned()),
+		("10".to_owned(), "9".to_owned()),
+	] {
+		let written = sqlx::query("INSERT INTO scope_kyc_limits (scope, kyc_level, max_per_move, max_moved_in_24h) VALUES ($1, 2, $2, $3)")
+			.bind(scope.as_str())
+			.bind(&per_move)
+			.bind(&per_24h)
+			.execute(&h.pool)
+			.await;
+		assert!(written.is_err(), "{per_move} / {per_24h} was accepted");
+	}
+	sqlx::query("INSERT INTO scope_kyc_limits (scope, kyc_level, max_per_move, max_moved_in_24h) VALUES ($1, 2, $2, $2)")
+		.bind(scope.as_str())
+		.bind(digits(30))
+		.execute(&h.pool)
+		.await
+		.expect("the longest amount the table takes");
+	let read = h.store.scope(&scope).await.unwrap().unwrap();
+	assert_eq!(read.policy.limits_at(2).max_per_move, Some(Usdt::from_base_units(digits(30).parse().unwrap())));
+}
+
 #[tokio::test]
 async fn the_limits_on_money_in_follow_the_users_kyc_level() {
 	let Some(h) = harness().await else { return };
@@ -426,6 +470,11 @@ async fn the_limits_on_money_in_follow_the_users_kyc_level() {
 	// A second run changes nothing.
 	apply_proposed_kyc_limits(&h, &scope).await;
 
+	sqlx::query("UPDATE scope_policies SET min_kyc_level = 1 WHERE scope = $1")
+		.bind(s)
+		.execute(&h.pool)
+		.await
+		.unwrap();
 	common::set_kyc_level(&h.pool, user, 0).await;
 	assert_eq!(
 		denied(move_funds(&h, user, "main", s, "1", &key()).await),
@@ -434,7 +483,7 @@ async fn the_limits_on_money_in_follow_the_users_kyc_level() {
 			limit: None,
 			required_kyc_level: Some(1)
 		},
-		"level 0 cannot move, though the row asks for no level"
+		"level 0 under a floor of 1, as `invest` and `sa` have"
 	);
 	assert!(!compartments_app::get_scope_policy(&ports(&h), user, &scope).await.unwrap().caller_eligible);
 
