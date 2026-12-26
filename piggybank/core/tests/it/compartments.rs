@@ -414,6 +414,7 @@ async fn an_empty_limits_table_changes_no_decision() {
 	common::set_kyc_level(&h.pool, user, 0).await;
 	assert!(compartments_app::get_scope_policy(&ports(&h), user, &scope).await.unwrap().caller_eligible);
 	move_funds(&h, user, "main", scope.as_str(), "1", &key()).await.expect("the row asks for no level");
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
 }
 
 /// What the code could not read, or what would give a level a daily limit under its own

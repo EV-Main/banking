@@ -200,6 +200,8 @@ async fn a_spill_is_admitted_exactly_where_a_move_in_is() {
 			assert_eq!(spilled.is_ok(), policy.admits_move_in(level as u32), "floor {floor}, level {level}: {spilled:?}");
 		}
 	}
+	// A charge left queued would post in the middle of a sibling's platform-wide sums.
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
 }
 
 #[tokio::test]
