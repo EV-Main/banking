@@ -180,6 +180,30 @@ async fn a_person_started_charge_takes_only_the_shortfall_from_main() {
 	assert_eq!(kinds, ["charge", "spill"]);
 }
 
+/// A spill is money into the scope: at every level it is admitted exactly where the user's own
+/// move in is.
+#[tokio::test]
+async fn a_spill_is_admitted_exactly_where_a_move_in_is() {
+	let Some(h) = harness().await else { return };
+	for floor in [0, 1, 2] {
+		let w = world(&h, "100", "0", vec![MandateOperation::Charge, MandateOperation::Spill]).await;
+		sqlx::query("UPDATE scope_policies SET min_kyc_level = $2 WHERE scope = $1")
+			.bind(w.scope.as_str())
+			.bind(floor)
+			.execute(&h.pool)
+			.await
+			.unwrap();
+		let policy = h.scopes.scope(&w.scope).await.unwrap().unwrap().policy;
+		for level in [0, 1, 2] {
+			common::set_kyc_level(&h.pool, w.user, level).await;
+			let spilled = charges_app::charge(&ports(&h, &w.grants), &w.client, charge(&w, "1", true)).await;
+			assert_eq!(spilled.is_ok(), policy.admits_move_in(level as u32), "floor {floor}, level {level}: {spilled:?}");
+		}
+	}
+	// A charge left queued would post in the middle of a sibling's platform-wide sums.
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+}
+
 #[tokio::test]
 async fn a_shortfall_without_the_mark_or_spill_is_insufficient_funds() {
 	let Some(h) = harness().await else { return };

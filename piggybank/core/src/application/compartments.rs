@@ -58,10 +58,13 @@ pub struct CompartmentView {
 	pub scope: Option<ScopeRecord>,
 }
 
-/// A scope's policy, and whether the caller meets its KYC floor right now.
+/// A scope's policy, and what it gives the caller right now.
 #[derive(Clone, Debug)]
 pub struct PolicyView {
 	pub scope: ScopeRecord,
+	/// The caller's mirrored KYC level: the one their limits are read at.
+	pub caller_kyc_level: u32,
+	/// Whether that level may move money in.
 	pub caller_eligible: bool,
 }
 
@@ -169,7 +172,8 @@ async fn read_compartments(store: &dyn CompartmentStore, ledger: &dyn Ledger, us
 pub async fn get_scope_policy(ports: &CompartmentPorts<'_>, user: UserId, scope: &ScopeId) -> Result<PolicyView, DomainError> {
 	let (record, kyc_level) = tokio::try_join!(known_scope(ports.store, scope), kyc_level(ports.policy, user))?;
 	Ok(PolicyView {
-		caller_eligible: record.policy.admits_kyc(kyc_level),
+		caller_kyc_level: kyc_level,
+		caller_eligible: record.policy.admits_move_in(kyc_level),
 		scope: record,
 	})
 }
@@ -180,7 +184,7 @@ pub async fn move_funds(ports: &CompartmentPorts<'_>, user: UserId, from: Compar
 		return Err(DomainError::Validation(format!("idempotency_key must be 1..{MAX_IDEMPOTENCY_KEY} bytes")).into());
 	}
 	if amount < MIN_MOVE {
-		return Err(MoveError::Refused(MoveRefusal::AmountBelowMinimum));
+		return Err(MoveRefusal::AmountBelowMinimum.into());
 	}
 	let mut movement = CompartmentMove::request(CompartmentMoveId::new(), user, from, to, amount)?;
 	if let Some(original) = ports.store.find_move(user, idempotency_key).await? {
@@ -217,14 +221,14 @@ impl MoveAdmission for Admission<'_> {
 				id: self.movement.scope().to_string(),
 			})?;
 			if let Some(refusal) = scope.state.refuses_money_in() {
-				return Err(MoveError::Refused(refusal));
+				return Err(refusal.into());
 			}
 			let standing = in_flight.standing.ok_or_else(|| DomainError::NotFound {
 				entity: "user",
 				id: user.to_string(),
 			})?;
 			if standing.blocked {
-				return Err(MoveError::Refused(MoveRefusal::UserFrozen));
+				return Err(MoveRefusal::UserFrozen.into());
 			}
 			self.admit_source(reads, amount).await?;
 			let target = ledger.balance_locked(&self.movement.to().claim_key(user), reads).await.map_err(DomainError::from)?;
@@ -254,7 +258,7 @@ impl Admission<'_> {
 		let source = self.movement.from().claim_key(self.movement.user());
 		let spendable = self.ports.ledger.spendable_locked(&source, reads).await.map_err(DomainError::from)?;
 		if Usdt::from_base_units(spendable) < amount {
-			return Err(MoveError::Refused(MoveRefusal::InsufficientFunds));
+			return Err(MoveRefusal::InsufficientFunds.into());
 		}
 		Ok(())
 	}

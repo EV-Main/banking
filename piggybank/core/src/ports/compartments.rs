@@ -8,7 +8,7 @@ use domain::{
 	error::DomainError,
 	money::Usdt,
 	scope_ledger::ClientId,
-	scopes::{CompartmentMove, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
+	scopes::{CompartmentMove, MoveDenied, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
 	users::UserId,
 };
 
@@ -51,8 +51,20 @@ pub enum MoveOutcome {
 /// Why a move did not happen: a refusal the wire names by its reason, or anything else.
 #[derive(Debug)]
 pub enum MoveError {
-	Refused(MoveRefusal),
+	Refused(MoveDenied),
 	Domain(DomainError),
+}
+
+impl From<MoveDenied> for MoveError {
+	fn from(denied: MoveDenied) -> Self {
+		Self::Refused(denied)
+	}
+}
+
+impl From<MoveRefusal> for MoveError {
+	fn from(reason: MoveRefusal) -> Self {
+		Self::Refused(reason.into())
+	}
 }
 
 impl From<DomainError> for MoveError {

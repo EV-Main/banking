@@ -402,7 +402,7 @@ pub(crate) async fn shortfall_from_main(
 	let shortfall = amount.checked_sub(spendable).expect("spendable is below amount");
 	// A spill is money into the scope: the scope's state and KYC floor hold as for a move in.
 	let refused = Err(TransferError::Refused(LedgerRefusal::InsufficientFunds));
-	if !started_by_person || !mandate.terms.lists(MandateOperation::Spill) || scope.state.refuses_money_in().is_some() || !scope.policy.admits_kyc(user.kyc_level) {
+	if !started_by_person || !mandate.terms.lists(MandateOperation::Spill) || scope.state.refuses_money_in().is_some() || !scope.policy.admits_move_in(user.kyc_level) {
 		return refused;
 	}
 	let main = ledger.spendable_locked(&LedgerAccountKey::UserClaim(user.id), reads).await.map_err(DomainError::from)?;

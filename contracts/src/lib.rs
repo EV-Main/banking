@@ -10,6 +10,15 @@
 //! - Other service repos add this crate as a git dependency for the **client**
 //!   stubs, and `evbanking_auth` for the verification flow.
 
+/// The metadata keys beside a refused `CompartmentService.MoveFunds` (`wallet.proto`). The
+/// status message stays the bare reason; a key is absent when there is nothing to name.
+pub mod refusal_metadata {
+	/// The limit the move is over, decimal USDT.
+	pub const LIMIT: &str = "ev-limit";
+	/// The KYC level the move needs.
+	pub const REQUIRED_KYC_LEVEL: &str = "ev-required-kyc-level";
+}
+
 /// Generated tonic code for the `banking.v1` proto package (clients + servers +
 /// message types), pulled in via `tonic::include_proto!("banking.v1")`.
 pub mod banking {

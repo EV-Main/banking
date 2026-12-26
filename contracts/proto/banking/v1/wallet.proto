@@ -188,7 +188,11 @@ service CompartmentService {
   // Move money between `main` and one scope compartment — exactly one side is `main`.
   // Moving IN is checked against the scope's policy: FAILED_PRECONDITION with the
   // failed rule (`kyc_level`, `max_per_move`, `max_moved_in_24h`, `max_balance`) when
-  // it does not pass. Moving OUT is never limited by policy, only by what is available
+  // it does not pass. The per-move and 24 h limits are those of the caller's KYC level.
+  // Beside the refusal, as response metadata:
+  // `ev-limit` — the limit the move is over (decimal USDT) — and `ev-required-kyc-level` —
+  // the level the scope asks for, or for a limit the lowest level that admits this same
+  // move; absent when no level would. Moving OUT is never limited by policy, only by what is available
   // in the compartment. Either way `insufficient_funds` when the source, less the
   // caller's moves still in flight, cannot cover it; the limits count moves in flight too.
   // A key reused with different terms is ALREADY_EXISTS. The move is recorded at once and
@@ -288,6 +292,7 @@ message GetScopePolicyRequest {
 message ScopePolicy {
   string scope = 1;
   uint32 min_kyc_level = 2;     // the concierge KYC level a user needs to move money in or pay the scope's invoices
+  // The two limits at the CALLER's KYC level; `kyc_limits` has every level's.
   string max_per_move = 3;      // largest single move in
   string max_moved_in_24h = 4;  // rolling 24 h total moved in, per user
   // Ceiling on the compartment's total, applied ONLY to the user's own MoveFunds in —
@@ -302,6 +307,16 @@ message ScopePolicy {
   string auto_payout_per_op = 8;
   string auto_payout_24h = 9;     // rolling 24 h
   string auto_transfer_24h = 10;  // rolling 24 h
+  // The limits of every level that may move money in, lowest first; empty for a scope closed
+  // to moves in.
+  repeated KycMoveLimits kyc_limits = 11;
+}
+
+// What a user at `kyc_level` may move into a scope. Decimal USDT; an empty limit means none.
+message KycMoveLimits {
+  uint32 kyc_level = 1;
+  string max_per_move = 2;      // largest single move in
+  string max_moved_in_24h = 3;  // rolling 24 h total moved in, per user
 }
 
 // What a mandate lets the service do with the caller's compartment.

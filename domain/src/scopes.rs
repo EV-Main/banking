@@ -19,7 +19,12 @@
 use ev::architecture::{AggregateRoot, DomainEvent, EmitsEvents, Entity, Id};
 use serde::{Deserialize, Serialize};
 
-use crate::{balance::LedgerAccountKey, error::DomainError, money::Usdt, users::UserId};
+use crate::{
+	balance::LedgerAccountKey,
+	error::DomainError,
+	money::Usdt,
+	users::{MAX_KYC_LEVEL, UserId},
+};
 
 /// The root scope's id. Never a row of the scope registry: it is the user's own wallet.
 const MAIN: &str = "main";
@@ -270,10 +275,13 @@ impl ScopeState {
 pub struct ScopePolicy {
 	/// The concierge KYC level a user needs to move money in.
 	pub min_kyc_level: u32,
-	/// Largest single move in.
+	/// Largest single move in, for a level no entry of `raised_limits` covers.
 	pub max_per_move: Option<Usdt>,
-	/// Rolling 24 h total moved in, per user.
+	/// Rolling 24 h total moved in, per user, for a level no entry of `raised_limits` covers.
 	pub max_moved_in_24h: Option<Usdt>,
+	/// What the higher KYC levels get instead of the two limits above (see [`Self::limits_at`]).
+	/// Empty means every level has the same limits.
+	pub raised_limits: Vec<KycLimits>,
 	/// Ceiling on the compartment's total, applied ONLY to the user's own move in.
 	pub max_balance: Option<Usdt>,
 	pub auto_payout_per_op: Usdt,
@@ -284,6 +292,40 @@ pub struct ScopePolicy {
 	/// What may leave the scope's accounts in a rolling 24 h without the platform owners:
 	/// every client's automatic payouts and the scope-level decisions together (D24(4)).
 	pub scope_budget_24h: Usdt,
+}
+
+/// The move-in limits of the users at `kyc_level`, and of every level above it up to the next
+/// entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KycLimits {
+	pub kyc_level: u32,
+	pub max_per_move: Usdt,
+	pub max_moved_in_24h: Usdt,
+}
+
+/// The move-in limits one user is held to. `None` means none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MoveLimits {
+	pub max_per_move: Option<Usdt>,
+	pub max_moved_in_24h: Option<Usdt>,
+}
+
+impl MoveLimits {
+	/// The first of the two limits `amount` breaks, on top of what was moved in already.
+	fn admit(&self, amount: Usdt, moved_in_24h: Usdt) -> Result<(), MoveDenied> {
+		if let Some(cap) = self.max_per_move.filter(|cap| amount > *cap) {
+			return Err(MoveDenied::over(MoveRefusal::MaxPerMove, cap));
+		}
+		if let Some(cap) = self.max_moved_in_24h.filter(|cap| !fits(*cap, moved_in_24h, amount)) {
+			return Err(MoveDenied::over(MoveRefusal::MaxMovedIn24h, cap));
+		}
+		Ok(())
+	}
+}
+
+/// Whether `base + amount` stays inside `cap`; an overflowing sum is past any cap.
+fn fits(cap: Usdt, base: Usdt, amount: Usdt) -> bool {
+	base.checked_add(amount).is_some_and(|total| total <= cap)
 }
 
 /// Where a recorded move stands. `Posted` and `Failed` are terminal: a failed move is
@@ -353,6 +395,37 @@ impl MoveRefusal {
 	}
 }
 
+/// A refused move: the reason, and for a policy refusal what the user is told beside it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MoveDenied {
+	pub reason: MoveRefusal,
+	/// The limit the move is over.
+	pub limit: Option<Usdt>,
+	/// For `kyc_level`, the level the scope asks for. For a per-move or 24 h limit, the lowest
+	/// level whose limits admit this same move. `None` when no level would help.
+	pub required_kyc_level: Option<u32>,
+}
+
+impl MoveDenied {
+	const fn over(reason: MoveRefusal, limit: Usdt) -> Self {
+		Self {
+			reason,
+			limit: Some(limit),
+			required_kyc_level: None,
+		}
+	}
+}
+
+impl From<MoveRefusal> for MoveDenied {
+	fn from(reason: MoveRefusal) -> Self {
+		Self {
+			reason,
+			limit: None,
+			required_kyc_level: None,
+		}
+	}
+}
+
 /// What the policy is asked about one move in, every figure read just before it.
 #[derive(Clone, Copy, Debug)]
 pub struct MoveInFacts {
@@ -365,26 +438,56 @@ pub struct MoveInFacts {
 }
 
 impl ScopePolicy {
-	/// Whether a user meeting `kyc_level` may move money in at all.
+	/// Whether `kyc_level` meets the scope's floor. Money going in asks [`Self::admits_move_in`].
 	pub fn admits_kyc(&self, kyc_level: u32) -> bool {
 		kyc_level >= self.min_kyc_level
 	}
 
+	/// Whether money of a user at `kyc_level` may go in at all — the one question for the user's
+	/// own move and for a spill under a mandate, so the two cannot drift apart.
+	pub fn admits_move_in(&self, kyc_level: u32) -> bool {
+		self.admits_kyc(kyc_level)
+	}
+
+	/// The limits a user at `kyc_level` is held to: those of the highest raised level they
+	/// reach, or the policy's own.
+	pub fn limits_at(&self, kyc_level: u32) -> MoveLimits {
+		let raised = self.raised_limits.iter().filter(|raised| raised.kyc_level <= kyc_level).max_by_key(|raised| raised.kyc_level);
+		raised.map_or(
+			MoveLimits {
+				max_per_move: self.max_per_move,
+				max_moved_in_24h: self.max_moved_in_24h,
+			},
+			|raised| MoveLimits {
+				max_per_move: Some(raised.max_per_move),
+				max_moved_in_24h: Some(raised.max_moved_in_24h),
+			},
+		)
+	}
+
+	/// The limits of every level that may move money in, lowest first; empty for a scope closed
+	/// to moves in.
+	pub fn limits_by_level(&self) -> impl Iterator<Item = (u32, MoveLimits)> + '_ {
+		(self.min_kyc_level..=MAX_KYC_LEVEL).map(|level| (level, self.limits_at(level)))
+	}
+
 	/// The first rule a move in breaks, in the order the wire documents them.
-	pub fn admit_move_in(&self, facts: MoveInFacts) -> Result<(), MoveRefusal> {
-		if !self.admits_kyc(facts.kyc_level) {
-			return Err(MoveRefusal::KycLevel);
+	pub fn admit_move_in(&self, facts: MoveInFacts) -> Result<(), MoveDenied> {
+		if !self.admits_move_in(facts.kyc_level) {
+			return Err(MoveDenied {
+				required_kyc_level: Some(self.min_kyc_level).filter(|floor| *floor <= MAX_KYC_LEVEL),
+				..MoveRefusal::KycLevel.into()
+			});
 		}
-		if self.max_per_move.is_some_and(|cap| facts.amount > cap) {
-			return Err(MoveRefusal::MaxPerMove);
-		}
-		// An overflowing sum is past any cap a u128 can express.
-		let within = |cap: Option<Usdt>, base: Usdt| cap.is_none_or(|cap| base.checked_add(facts.amount).is_some_and(|total| total <= cap));
-		if !within(self.max_moved_in_24h, facts.moved_in_24h) {
-			return Err(MoveRefusal::MaxMovedIn24h);
-		}
-		if !within(self.max_balance, facts.balance) {
-			return Err(MoveRefusal::MaxBalance);
+		self.limits_at(facts.kyc_level).admit(facts.amount, facts.moved_in_24h).map_err(|denied| MoveDenied {
+			required_kyc_level: self
+				.limits_by_level()
+				.find(|(level, limits)| *level > facts.kyc_level && limits.admit(facts.amount, facts.moved_in_24h).is_ok())
+				.map(|(level, _)| level),
+			..denied
+		})?;
+		if let Some(cap) = self.max_balance.filter(|cap| !fits(*cap, facts.balance, facts.amount)) {
+			return Err(MoveDenied::over(MoveRefusal::MaxBalance, cap));
 		}
 		Ok(())
 	}
@@ -605,6 +708,7 @@ mod tests {
 			min_kyc_level: 1,
 			max_per_move: Some(usdt("100")),
 			max_moved_in_24h: Some(usdt("150")),
+			raised_limits: Vec::new(),
 			max_balance: Some(usdt("200")),
 			auto_payout_per_op: usdt("1000"),
 			auto_payout_24h: usdt("5000"),
@@ -623,15 +727,19 @@ mod tests {
 		}
 	}
 
+	fn refused(policy: &ScopePolicy, facts: MoveInFacts) -> MoveDenied {
+		policy.admit_move_in(facts).unwrap_err()
+	}
+
 	#[test]
 	fn the_policy_refuses_with_the_first_rule_broken() {
 		let p = policy();
 		assert_eq!(p.admit_move_in(facts(1, "100", "50", "100")), Ok(()), "every limit is inclusive");
-		assert_eq!(p.admit_move_in(facts(0, "1", "0", "0")), Err(MoveRefusal::KycLevel));
-		assert_eq!(p.admit_move_in(facts(0, "1000", "1000", "1000")), Err(MoveRefusal::KycLevel), "kyc first");
-		assert_eq!(p.admit_move_in(facts(1, "100.000000000000000001", "0", "0")), Err(MoveRefusal::MaxPerMove));
-		assert_eq!(p.admit_move_in(facts(1, "60", "100", "0")), Err(MoveRefusal::MaxMovedIn24h));
-		assert_eq!(p.admit_move_in(facts(1, "60", "0", "150")), Err(MoveRefusal::MaxBalance));
+		assert_eq!(refused(&p, facts(0, "1", "0", "0")).reason, MoveRefusal::KycLevel);
+		assert_eq!(refused(&p, facts(0, "1000", "1000", "1000")).reason, MoveRefusal::KycLevel, "kyc first");
+		assert_eq!(refused(&p, facts(1, "100.000000000000000001", "0", "0")).reason, MoveRefusal::MaxPerMove);
+		assert_eq!(refused(&p, facts(1, "60", "100", "0")).reason, MoveRefusal::MaxMovedIn24h);
+		assert_eq!(refused(&p, facts(1, "60", "0", "150")).reason, MoveRefusal::MaxBalance);
 		let open = ScopePolicy {
 			min_kyc_level: 0,
 			max_per_move: None,
@@ -639,7 +747,92 @@ mod tests {
 			max_balance: None,
 			..policy()
 		};
-		assert_eq!(open.admit_move_in(facts(0, "1000000", "1000000", "1000000")), Ok(()), "no limit is no limit");
+		assert_eq!(open.admit_move_in(facts(1, "1000000", "1000000", "1000000")), Ok(()), "no limit is no limit");
+		assert_eq!(open.admit_move_in(facts(0, "1", "0", "0")), Ok(()), "a row that asks for no level admits every level");
+		assert_eq!(open.limits_by_level().map(|(level, _)| level).collect::<Vec<_>>(), [0, 1, 2, 3]);
+		assert_eq!(
+			refused(&p, facts(0, "1", "0", "0")),
+			MoveDenied {
+				reason: MoveRefusal::KycLevel,
+				limit: None,
+				required_kyc_level: Some(1)
+			},
+			"the row's own floor, and the level it asks for"
+		);
+	}
+
+	/// Level 1 at 100 / 150, level 2 at 500 / 800, level 3 at 2000 / 5000, and no balance cap.
+	fn tiered() -> ScopePolicy {
+		let raised = |kyc_level, per_move, per_24h| KycLimits {
+			kyc_level,
+			max_per_move: usdt(per_move),
+			max_moved_in_24h: usdt(per_24h),
+		};
+		ScopePolicy {
+			// Out of order on purpose: the level decides, not the position.
+			raised_limits: vec![raised(3, "2000", "5000"), raised(2, "500", "800")],
+			max_balance: None,
+			..policy()
+		}
+	}
+
+	#[test]
+	fn each_level_is_held_to_its_own_limits() {
+		let p = tiered();
+		for (level, per_move, per_24h) in [(1, "100", "150"), (2, "500", "800"), (3, "2000", "5000"), (4, "2000", "5000")] {
+			let limits = MoveLimits {
+				max_per_move: Some(usdt(per_move)),
+				max_moved_in_24h: Some(usdt(per_24h)),
+			};
+			assert_eq!(p.limits_at(level), limits, "level {level}");
+			assert_eq!(p.admit_move_in(facts(level, per_move, "0", "0")), Ok(()), "level {level}: inclusive");
+		}
+		assert_eq!(p.limits_by_level().map(|(level, _)| level).collect::<Vec<_>>(), [1, 2, 3]);
+		let gap = ScopePolicy {
+			raised_limits: tiered().raised_limits.into_iter().filter(|raised| raised.kyc_level == 2).collect(),
+			..tiered()
+		};
+		assert_eq!(gap.limits_at(3), gap.limits_at(2), "a level with no entry keeps the one below");
+		assert_eq!(policy().limits_at(3), policy().limits_at(1), "no entries, one set of limits");
+	}
+
+	#[test]
+	fn a_limit_refusal_names_the_limit_and_the_level_that_would_do() {
+		let denied = |reason, limit, required_kyc_level| MoveDenied {
+			reason,
+			limit: Some(usdt(limit)),
+			required_kyc_level,
+		};
+		let p = tiered();
+		assert_eq!(refused(&p, facts(1, "101", "0", "0")), denied(MoveRefusal::MaxPerMove, "100", Some(2)));
+		assert_eq!(
+			refused(&p, facts(1, "501", "0", "0")),
+			denied(MoveRefusal::MaxPerMove, "100", Some(3)),
+			"level 2 would refuse it too"
+		);
+		assert_eq!(refused(&p, facts(1, "100", "100", "0")), denied(MoveRefusal::MaxMovedIn24h, "150", Some(2)));
+		assert_eq!(
+			refused(&p, facts(1, "400", "500", "0")),
+			denied(MoveRefusal::MaxPerMove, "100", Some(3)),
+			"level 2 admits the amount but not the 24 h total"
+		);
+		assert_eq!(refused(&p, facts(3, "2001", "0", "0")), denied(MoveRefusal::MaxPerMove, "2000", None), "no level is higher");
+		assert_eq!(refused(&p, facts(1, "9000", "0", "0")), denied(MoveRefusal::MaxPerMove, "100", None), "no level admits it");
+		assert_eq!(
+			refused(&policy(), facts(1, "60", "0", "150")),
+			denied(MoveRefusal::MaxBalance, "200", None),
+			"the balance cap has no levels"
+		);
+	}
+
+	#[test]
+	fn a_scope_closed_to_moves_in_names_no_level() {
+		let closed = ScopePolicy {
+			min_kyc_level: i32::MAX as u32,
+			..tiered()
+		};
+		assert_eq!(refused(&closed, facts(3, "1", "0", "0")), MoveRefusal::KycLevel.into(), "no level opens it");
+		assert_eq!(closed.limits_by_level().count(), 0);
 	}
 
 	#[test]

@@ -380,7 +380,9 @@ impl From<bk::MandateRequest> for MandateRequest {
 
 list_dto! { MandateList from bk::MandateList { mandates: Vec<Mandate> } }
 
-/// What it takes to move money into a scope. Limits are decimal USDT strings, `""` = none.
+/// What it takes to move money into a scope. Limits are decimal USDT strings, `""` = none;
+/// `max_per_move` and `max_moved_in_24h` are the caller's own. The caller's KYC level is not here: product
+/// hosts read this body too.
 #[derive(Serialize)]
 pub struct ScopePolicy {
 	pub scope: String,
@@ -394,6 +396,15 @@ pub struct ScopePolicy {
 	pub auto_payout_per_op: String,
 	pub auto_payout_24h: String,
 	pub auto_transfer_24h: String,
+	pub kyc_limits: Vec<KycMoveLimits>,
+}
+
+/// What a user at `kyc_level` may move into a scope; decimal USDT, `""` = none.
+#[derive(Serialize)]
+pub struct KycMoveLimits {
+	pub kyc_level: u32,
+	pub max_per_move: String,
+	pub max_moved_in_24h: String,
 }
 
 impl From<bk::ScopePolicy> for ScopePolicy {
@@ -409,6 +420,15 @@ impl From<bk::ScopePolicy> for ScopePolicy {
 			auto_payout_per_op: p.auto_payout_per_op,
 			auto_payout_24h: p.auto_payout_24h,
 			auto_transfer_24h: p.auto_transfer_24h,
+			kyc_limits: p
+				.kyc_limits
+				.into_iter()
+				.map(|l| KycMoveLimits {
+					kyc_level: l.kyc_level,
+					max_per_move: l.max_per_move,
+					max_moved_in_24h: l.max_moved_in_24h,
+				})
+				.collect(),
 		}
 	}
 }
