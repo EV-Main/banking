@@ -251,7 +251,10 @@ no well-formed page has arrived for 5 minutes, and only warns while concierge an
 UNIMPLEMENTED; a scope it registers is closed to moves in until an operator sets its
 policy — [`docs/RUNBOOK-scope-policy.md`](../../docs/RUNBOOK-scope-policy.md)) and
 `scope_policies` (`min_kyc_level` against the bridge's mirrored tier; `max_per_move`,
-`max_moved_in_24h`, `max_balance` on moves IN only; the automatic ceilings
+`max_moved_in_24h`, `max_balance` on moves IN only — the first two by the user's KYC level:
+`scope_kyc_limits` (0077) holds what levels 2 and 3 get instead, a level with no row keeps the
+one below, and level 0 moves nothing in; a refusal names the limit and the level that would
+admit the move in response metadata, never in the message; the automatic ceilings
 `auto_payout_per_op` / `auto_payout_24h` / `auto_transfer_per_op` / `auto_transfer_24h`,
 defaults 1000 / 5000 / 1000 / 5000 USDT, which the [scope ledger](#scope-ledger--the-service-facing-money-surface-domainscope_ledger-scopeledgerservice)
 enforces). `scope_accounts` records who owns each scope account: banking owns `(main,

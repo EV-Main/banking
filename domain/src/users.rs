@@ -125,6 +125,10 @@ pub struct ProfileFields {
 /// it, so that is where it is written down.
 pub const KYC_LEVEL_VERIFIED: u32 = 1;
 
+/// The top of concierge's KYC ladder (its own `MAX_KYC_LEVEL`): no user is above it, so a rule
+/// that asks for more admits nobody.
+pub const MAX_KYC_LEVEL: u32 = 3;
+
 /// The stored shape of a [`User`], as the persistence adapter reads it back — the input
 /// to [`User::rehydrate`]. A struct rather than eight positional arguments because the
 /// call site is a row-to-aggregate mapping: named fields let it be read against the

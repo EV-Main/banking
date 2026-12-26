@@ -408,7 +408,7 @@ async fn a_scope_frozen_on_concierge_refuses_money_in_and_lets_it_out() {
 		async move { compartments_app::move_funds(ports, user, from, to, amount, &key).await }
 	};
 	let refusal = |result: Result<RecordedMove, MoveError>| match result {
-		Err(MoveError::Refused(refusal)) => refusal,
+		Err(MoveError::Refused(denied)) => denied.reason,
 		other => panic!("expected a refusal, got {other:?}"),
 	};
 
@@ -715,7 +715,10 @@ async fn a_freeze_waits_for_a_deciding_move_and_the_next_move_is_refused() {
 			&Uuid::new_v4().to_string(),
 		)
 		.await;
-		assert!(matches!(next, Err(MoveError::Refused(MoveRefusal::ScopeFrozen))), "expected scope_frozen, got {next:?}");
+		assert!(
+			matches!(next, Err(MoveError::Refused(denied)) if denied.reason == MoveRefusal::ScopeFrozen),
+			"expected scope_frozen, got {next:?}"
+		);
 	})
 	.await;
 }
@@ -761,7 +764,10 @@ async fn a_new_scope_takes_no_money_in_until_its_policy_is_set() {
 		let view = compartments_app::get_scope_policy(&ports, user, &id).await.unwrap();
 		assert!(!view.caller_eligible, "a scope with no policy set must not be offered");
 		let refused = compartments_app::move_funds(&ports, user, Compartment::Main, compartment.clone(), usdt("4"), &key()).await;
-		assert!(matches!(refused, Err(MoveError::Refused(MoveRefusal::KycLevel))), "expected kyc_level, got {refused:?}");
+		assert!(
+			matches!(refused, Err(MoveError::Refused(denied)) if denied == MoveRefusal::KycLevel.into()),
+			"expected kyc_level, got {refused:?}"
+		);
 
 		set_policy_kyc(&pool, &scope, 1).await;
 		assert!(compartments_app::get_scope_policy(&ports, user, &id).await.unwrap().caller_eligible);

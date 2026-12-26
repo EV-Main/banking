@@ -13,7 +13,7 @@ use domain::{
 	balance::{LedgerAccountKey, TransferCode},
 	error::DomainError,
 	money::{Network, TxRef, Usdt},
-	scopes::{Compartment, MoveRefusal, MoveState, ScopeId, ScopeState},
+	scopes::{Compartment, MoveDenied, MoveRefusal, MoveState, ScopeId, ScopeState},
 	users::{Email, UserId},
 };
 use piggybank_core::{
@@ -138,7 +138,7 @@ async fn move_funds(h: &Harness, user: UserId, from: &str, to: &str, amount: &st
 
 fn refusal(result: Result<piggybank_core::ports::compartments::RecordedMove, MoveError>) -> MoveRefusal {
 	match result {
-		Err(MoveError::Refused(refusal)) => refusal,
+		Err(MoveError::Refused(denied)) => denied.reason,
 		other => panic!("expected a refusal, got {other:?}"),
 	}
 }
@@ -390,6 +390,84 @@ async fn the_scope_policy_gates_money_in_and_never_money_out() {
 	assert_eq!(posted(&h, &LedgerAccountKey::ScopeClaim(user, scope.clone())).await, usdt("25"));
 }
 
+fn denied(result: Result<piggybank_core::ports::compartments::RecordedMove, MoveError>) -> MoveDenied {
+	match result {
+		Err(MoveError::Refused(denied)) => denied,
+		other => panic!("expected a refusal, got {other:?}"),
+	}
+}
+
+/// The operator's step from docs/RUNBOOK-scope-policy.md, on a scope of the test's own.
+async fn apply_proposed_kyc_limits(h: &Harness, scope: &ScopeId) {
+	let sql = include_str!("../../../../docs/scope-kyc-limits.defaults.sql").replace("('invest', 'sa')", &format!("('{}')", scope.as_str()));
+	assert!(!sql.contains("'invest'"), "the file must not reach the seeded scopes, which other tests read");
+	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&h.pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_limits_on_money_in_follow_the_users_kyc_level() {
+	let Some(h) = harness().await else { return };
+	let scope = own_scope(&h).await;
+	let s = scope.as_str();
+	set_policy(&h, &scope, "max_per_move", &usdt("1000").base_units().to_string()).await;
+	set_policy(&h, &scope, "max_moved_in_24h", &usdt("5000").base_units().to_string()).await;
+	let user = funded_user(&h, "60000").await;
+	let over = |reason, limit, required_kyc_level| MoveDenied {
+		reason,
+		limit: Some(usdt(limit)),
+		required_kyc_level,
+	};
+
+	// With no rows every level keeps today's limits: the migration alone raises nothing.
+	common::set_kyc_level(&h.pool, user, 3).await;
+	assert_eq!(denied(move_funds(&h, user, "main", s, "1000.01", &key()).await), over(MoveRefusal::MaxPerMove, "1000", None));
+
+	apply_proposed_kyc_limits(&h, &scope).await;
+	// A second run changes nothing.
+	apply_proposed_kyc_limits(&h, &scope).await;
+
+	common::set_kyc_level(&h.pool, user, 0).await;
+	assert_eq!(
+		denied(move_funds(&h, user, "main", s, "1", &key()).await),
+		MoveDenied {
+			reason: MoveRefusal::KycLevel,
+			limit: None,
+			required_kyc_level: Some(1)
+		},
+		"level 0 cannot move, though the row asks for no level"
+	);
+	assert!(!compartments_app::get_scope_policy(&ports(&h), user, &scope).await.unwrap().caller_eligible);
+
+	common::set_kyc_level(&h.pool, user, 1).await;
+	assert_eq!(denied(move_funds(&h, user, "main", s, "1000.01", &key()).await), over(MoveRefusal::MaxPerMove, "1000", Some(2)));
+	let k = key();
+	let first = move_funds(&h, user, "main", s, "1000", &k).await.unwrap();
+
+	common::set_kyc_level(&h.pool, user, 2).await;
+	move_funds(&h, user, "main", s, "5000", &key()).await.expect("level 2's own limit");
+	assert_eq!(denied(move_funds(&h, user, "main", s, "5000.01", &key()).await), over(MoveRefusal::MaxPerMove, "5000", Some(3)));
+
+	// 6000 moved in over the day: past level 1's 24 h limit, inside level 2's. A downgrade
+	// binds the next move, and never the answer to a key already used.
+	common::set_kyc_level(&h.pool, user, 1).await;
+	assert_eq!(denied(move_funds(&h, user, "main", s, "1", &key()).await), over(MoveRefusal::MaxMovedIn24h, "5000", Some(2)));
+	let again = move_funds(&h, user, "main", s, "1000", &k).await.unwrap();
+	assert_eq!(again.movement.id(), first.movement.id());
+
+	let view = compartments_app::get_scope_policy(&ports(&h), user, &scope).await.unwrap();
+	assert_eq!((view.caller_kyc_level, view.caller_eligible), (1, true));
+	let table: Vec<_> = view
+		.scope
+		.policy
+		.limits_by_level()
+		.map(|(level, limits)| (level, limits.max_per_move.unwrap(), limits.max_moved_in_24h.unwrap()))
+		.collect();
+	assert_eq!(table, [(1, usdt("1000"), usdt("5000")), (2, usdt("5000"), usdt("25000")), (3, usdt("25000"), usdt("100000"))]);
+
+	common::drain_to_quiescence(&h.relay, &h.pool).await;
+	assert_eq!(posted(&h, &LedgerAccountKey::ScopeClaim(user, scope.clone())).await, usdt("6000"), "refusals moved nothing");
+}
+
 #[tokio::test]
 async fn main_has_no_policy_and_an_unknown_scope_none_either() {
 	let Some(h) = harness().await else { return };
@@ -407,7 +485,7 @@ struct Refuse;
 #[async_trait::async_trait]
 impl MoveAdmission for Refuse {
 	async fn admit(&self, _: &InFlight, _: &mut dyn LockedReads) -> Result<(), MoveError> {
-		Err(MoveError::Refused(MoveRefusal::InsufficientFunds))
+		Err(MoveRefusal::InsufficientFunds.into())
 	}
 }
 
@@ -797,7 +875,18 @@ async fn a_burst_of_moves_past_the_pool_size_is_rate_limited_not_stalled() {
 		.await
 		.expect("the burst finished well inside the pool's acquire timeout");
 	let recorded = results.iter().filter(|result| result.is_ok()).count();
-	let limited = results.iter().filter(|result| matches!(result, Err(MoveError::Refused(MoveRefusal::RateLimited)))).count();
+	let limited = results
+		.iter()
+		.filter(|result| {
+			matches!(
+				result,
+				Err(MoveError::Refused(MoveDenied {
+					reason: MoveRefusal::RateLimited,
+					..
+				}))
+			)
+		})
+		.count();
 	assert_eq!((recorded, limited), (domain::scopes::MAX_MOVES_PER_MINUTE as usize, burst - recorded), "{results:?}");
 	common::drain_to_quiescence(&h.relay, &h.pool).await;
 	assert_eq!(posted(&h, &LedgerAccountKey::ScopeClaim(user, ScopeId::parse("sa").unwrap())).await, usdt("10"));

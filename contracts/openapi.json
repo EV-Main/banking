@@ -1542,7 +1542,7 @@
           "banking.v1.CompartmentService"
         ],
         "summary": "MoveFunds",
-        "description": "Move money between `main` and one scope compartment — exactly one side is `main`.\n Moving IN is checked against the scope's policy: FAILED_PRECONDITION with the\n failed rule (`kyc_level`, `max_per_move`, `max_moved_in_24h`, `max_balance`) when\n it does not pass. Moving OUT is never limited by policy, only by what is available\n in the compartment. Either way `insufficient_funds` when the source, less the\n caller's moves still in flight, cannot cover it; the limits count moves in flight too.\n A key reused with different terms is ALREADY_EXISTS. The move is recorded at once and\n posted to the ledger by the hub: the result's `state` is `pending` until then,\n `posted` after, or `failed` (with `failure_reason`) if the ledger refused it or the\n hub could not post it — a failed move is final and is never carried out later.",
+        "description": "Move money between `main` and one scope compartment — exactly one side is `main`.\n Moving IN is checked against the scope's policy: FAILED_PRECONDITION with the\n failed rule (`kyc_level`, `max_per_move`, `max_moved_in_24h`, `max_balance`) when\n it does not pass. The per-move and 24 h limits are those of the caller's KYC level,\n and level 0 moves nothing in. Beside the refusal, as response metadata:\n `ev-limit` — the limit the move is over (decimal USDT) — and `ev-required-kyc-level` —\n the level the scope asks for, or for a limit the lowest level that admits this same\n move; absent when no level would. Moving OUT is never limited by policy, only by what is available\n in the compartment. Either way `insufficient_funds` when the source, less the\n caller's moves still in flight, cannot cover it; the limits count moves in flight too.\n A key reused with different terms is ALREADY_EXISTS. The move is recorded at once and\n posted to the ledger by the hub: the result's `state` is `pending` until then,\n `posted` after, or `failed` (with `failure_reason`) if the ledger refused it or the\n hub could not post it — a failed move is final and is never carried out later.",
         "operationId": "banking.v1.CompartmentService.MoveFunds",
         "parameters": [
           {
@@ -5060,6 +5060,28 @@
         "title": "JwksResponse",
         "additionalProperties": false
       },
+      "banking.v1.KycMoveLimits": {
+        "type": "object",
+        "properties": {
+          "kyc_level": {
+            "type": "integer",
+            "title": "kyc_level"
+          },
+          "max_per_move": {
+            "type": "string",
+            "title": "max_per_move",
+            "description": "largest single move in"
+          },
+          "max_moved_in_24h": {
+            "type": "string",
+            "title": "max_moved_in_24h",
+            "description": "rolling 24 h total moved in, per user"
+          }
+        },
+        "title": "KycMoveLimits",
+        "additionalProperties": false,
+        "description": "What a user at `kyc_level` may move into a scope. Decimal USDT; an empty limit means none."
+      },
       "banking.v1.ListCompartmentsRequest": {
         "type": "object",
         "title": "ListCompartmentsRequest",
@@ -6552,7 +6574,7 @@
           "max_per_move": {
             "type": "string",
             "title": "max_per_move",
-            "description": "largest single move in"
+            "description": "The two limits at the CALLER's KYC level; `kyc_limits` has every level's. largest single move in"
           },
           "max_moved_in_24h": {
             "type": "string",
@@ -6567,7 +6589,7 @@
           "caller_eligible": {
             "type": "boolean",
             "title": "caller_eligible",
-            "description": "Whether the CALLER meets `min_kyc_level` right now — the UI's reason to offer the\n move or to point at verification instead."
+            "description": "Whether the CALLER may move money in right now: they meet `min_kyc_level` and are at\n least level 1 — the UI's reason to offer the move or to point at verification instead."
           },
           "updated_at": {
             "type": [
@@ -6592,6 +6614,19 @@
             "type": "string",
             "title": "auto_transfer_24h",
             "description": "rolling 24 h"
+          },
+          "caller_kyc_level": {
+            "type": "integer",
+            "title": "caller_kyc_level",
+            "description": "The caller's KYC level, as banking mirrors it — the one the limits above are read at."
+          },
+          "kyc_limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/banking.v1.KycMoveLimits"
+            },
+            "title": "kyc_limits",
+            "description": "The limits of every level that may move money in, lowest first; empty for a scope closed\n to moves in."
           }
         },
         "title": "ScopePolicy",
@@ -6977,7 +7012,7 @@
           "kyc_level": {
             "type": "integer",
             "title": "kyc_level",
-            "description": "Kept wire-identical with concierge.v1.UserProfile (the wallet TS is aliased to the\n concierge shape). The identity plane OWNS kyc/role; the money plane mirrors them for\n gating but does not re-serve them on its self-service GetMe, so these stay default\n here — the fields exist for cross-plane wire parity.\n\n The tier ladder, written down here because the money plane is what ENFORCES it and\n no authoritative range was stated in either plane before this:\n   0 — registered. Sign-up plus a confirmed email address; nothing else is verified.\n       No deposit address is issued and no withdrawal is accepted.\n   1 — verified. Identity document, liveness, a face match against the document, and\n       a passed sanctions/PEP screen. Deposits and withdrawals are permitted.\n   2 — enhanced. Everything in 1 plus proof of address and source of funds. Carries\n       raised transaction limits (the limits themselves are not modelled yet).\n   3 — elevated. Enhanced due diligence; set only by a human reviewer, never\n       automatically.\n Banking gates BOTH directions of money movement on \u003e= 1. The value is set by an\n admin in the identity plane and mirrored onto the money plane by the one-way\n lifecycle bridge; banking never authors it."
+            "description": "Kept wire-identical with concierge.v1.UserProfile (the wallet TS is aliased to the\n concierge shape). The identity plane OWNS kyc/role; the money plane mirrors them for\n gating but does not re-serve them on its self-service GetMe, so these stay default\n here — the fields exist for cross-plane wire parity.\n\n The tier ladder, written down here because the money plane is what ENFORCES it and\n no authoritative range was stated in either plane before this:\n   0 — registered. Sign-up plus a confirmed email address; nothing else is verified.\n       No deposit address is issued and no withdrawal is accepted.\n   1 — verified. Identity document, liveness, a face match against the document, and\n       a passed sanctions/PEP screen. Deposits and withdrawals are permitted.\n   2 — enhanced. Everything in 1 plus proof of address and source of funds. Carries\n       raised limits on moves into a scope (`ScopePolicy.kyc_limits`).\n   3 — elevated. Enhanced due diligence; set only by a human reviewer, never\n       automatically.\n Banking gates BOTH directions of money movement on \u003e= 1. The value is set by an\n admin in the identity plane and mirrored onto the money plane by the one-way\n lifecycle bridge; banking never authors it."
           },
           "role": {
             "type": "string",

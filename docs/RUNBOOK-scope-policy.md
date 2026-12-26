@@ -19,6 +19,14 @@ The seeded scopes `invest` and `sa` have their own rows and are not affected. Mi
 (banking#523) set them to level 1, 1000 USDT per move and 5000 USDT per rolling 24 h, with no
 balance cap, and only where the row still held the 0052 defaults.
 
+The two move-in limits depend on the user's KYC level. The level is the one banking mirrors
+from concierge onto `users.kyc_level`:
+
+- Level 0 moves nothing in, even where `min_kyc_level` is `0`.
+- Level 1 gets `scope_policies.max_per_move` and `max_moved_in_24h`.
+- Levels 2 and 3 get their row in `scope_kyc_limits` (migration 0077). A level with no row
+  keeps the limits of the level below it. The table starts empty.
+
 There is no RPC for this yet. Until there is, an operator writes the row by hand with the
 SQL below.
 
@@ -51,8 +59,8 @@ Every column, and what it takes:
 | Column | Meaning | Value |
 | --- | --- | --- |
 | `min_kyc_level` | the KYC level a user needs to move money in | `0`–`3`; `2147483647` closes the scope |
-| `max_per_move` | largest single move in | USDT in **18-decimal base units**, as text; `NULL` for no limit |
-| `max_moved_in_24h` | per-user total moved in over a rolling 24 h | same |
+| `max_per_move` | largest single move in, for a level with no `scope_kyc_limits` row | USDT in **18-decimal base units**, as text; `NULL` for no limit |
+| `max_moved_in_24h` | per-user total moved in over a rolling 24 h, for a level with no `scope_kyc_limits` row | same |
 | `max_balance` | ceiling on one user's compartment, applied to their own moves in only | same |
 | `auto_payout_per_op`, `auto_payout_24h`, `auto_transfer_24h` | how far the scope's services may move money without an approval | same, never `NULL`; defaults 1000 / 5000 / 5000 USDT |
 
@@ -80,6 +88,37 @@ COMMIT;
 To change a policy that is already set, use the same `UPDATE` without the
 `AND min_kyc_level = 2147483647`. Read the row first and name it in the incident or
 issue you are acting on.
+
+To lower the limits for everybody, change `scope_kyc_limits` in the same transaction. An
+`UPDATE` of `scope_policies` alone does not touch levels 2 and 3 once they have rows.
+
+## Raise the limits for higher KYC levels
+
+[`scope-kyc-limits.defaults.sql`](scope-kyc-limits.defaults.sql) holds **proposed** numbers for
+`invest` and `sa`. The owner has not confirmed them. Do not run the file before that.
+
+| KYC level | Per move, USDT | Per rolling 24 h, USDT | Where it lives |
+| --- | --- | --- | --- |
+| 0 | cannot move | cannot move | code (`ScopePolicy::move_in_floor`) |
+| 1 | 1,000 | 5,000 | `scope_policies`, in force |
+| 2 | 5,000 | 25,000 | proposed, not applied |
+| 3 | 25,000 | 100,000 | proposed, not applied |
+
+1. Get the owner's confirmation of the numbers. Edit the file if they differ.
+2. Check that migration 0077 is applied: `SELECT 1 FROM scope_kyc_limits LIMIT 1;` gives no
+   error.
+3. Run the file as its header says.
+4. Read the result back:
+
+```sql
+SELECT scope, kyc_level, max_per_move::numeric / 1e18 AS per_move,
+       max_moved_in_24h::numeric / 1e18 AS per_24h, updated_at
+  FROM scope_kyc_limits ORDER BY scope, kyc_level;
+```
+
+The file never changes a row that is already there. To change one, use an `UPDATE` that also
+sets `updated_at = now()`. To put a level back on the limits of the level below, delete its row.
+The next move reads the new limits.
 
 ## 3. Check after
 

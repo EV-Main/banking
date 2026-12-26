@@ -14,9 +14,12 @@ use domain::{
 	money::Usdt,
 	scope_ledger::MandateOperation,
 	scope_mandates::MandateRequest,
-	scopes::{Compartment, MoveRefusal, ScopeId},
+	scopes::{Compartment, MoveDenied, MoveRefusal, ScopeId},
 };
-use evbanking_contracts::banking::v1::{self as pb, compartment_service_server::CompartmentService};
+use evbanking_contracts::{
+	banking::v1::{self as pb, compartment_service_server::CompartmentService},
+	refusal_metadata,
+};
 use tonic::{Request, Response, Status};
 
 use crate::{
@@ -120,9 +123,7 @@ impl CompartmentService for CompartmentSvc {
 		let recorded = compartments_app::move_funds(&self.ports(), user, from, to, amount, &req.idempotency_key)
 			.await
 			.map_err(|err| match err {
-				// The reason is the whole message: clients branch on (code, message).
-				MoveError::Refused(refusal @ MoveRefusal::AmountBelowMinimum) => Status::invalid_argument(refusal.reason()),
-				MoveError::Refused(refusal) => Status::failed_precondition(refusal.reason()),
+				MoveError::Refused(denied) => denied_status(&denied),
 				MoveError::Domain(err) => map_err(err),
 			})?;
 		Ok(Response::new(move_to_proto(&recorded)))
@@ -132,7 +133,7 @@ impl CompartmentService for CompartmentSvc {
 		let user = caller_id(&request)?;
 		let scope = ScopeId::parse(&request.get_ref().scope).map_err(map_err)?;
 		let view = compartments_app::get_scope_policy(&self.ports(), user, &scope).await.map_err(map_err)?;
-		Ok(Response::new(policy_to_proto(&view.scope, view.caller_eligible)))
+		Ok(Response::new(policy_to_proto(&view.scope, view.caller_kyc_level)))
 	}
 
 	async fn get_mandate_request(&self, request: Request<pb::GetMandateRequestRequest>) -> Result<Response<pb::MandateRequest>, Status> {
@@ -259,19 +260,55 @@ fn optional_amount(amount: Option<Usdt>) -> String {
 	amount.map(Usdt::to_decimal_string).unwrap_or_default()
 }
 
-fn policy_to_proto(scope: &ScopeRecord, caller_eligible: bool) -> pb::ScopePolicy {
+/// A refused move on the wire. The reason is the whole message, because clients branch on
+/// (code, message); the limit and the level that would do go beside it, as metadata.
+fn denied_status(denied: &MoveDenied) -> Status {
+	let mut status = match denied.reason {
+		MoveRefusal::AmountBelowMinimum => Status::invalid_argument(denied.reason.reason()),
+		MoveRefusal::KycLevel
+		| MoveRefusal::MaxPerMove
+		| MoveRefusal::MaxMovedIn24h
+		| MoveRefusal::MaxBalance
+		| MoveRefusal::ScopeFrozen
+		| MoveRefusal::ScopeClosed
+		| MoveRefusal::UserFrozen
+		| MoveRefusal::InsufficientFunds
+		| MoveRefusal::RateLimited => Status::failed_precondition(denied.reason.reason()),
+	};
+	// A decimal amount is always ASCII; were it ever not, the refusal still stands without it.
+	if let Some(limit) = denied.limit.and_then(|limit| limit.to_decimal_string().parse().ok()) {
+		status.metadata_mut().insert(refusal_metadata::LIMIT, limit);
+	}
+	if let Some(level) = denied.required_kyc_level {
+		status.metadata_mut().insert(refusal_metadata::REQUIRED_KYC_LEVEL, level.into());
+	}
+	status
+}
+
+/// The policy as the caller meets it: the two move-in limits are those of their level.
+fn policy_to_proto(scope: &ScopeRecord, caller_kyc_level: u32) -> pb::ScopePolicy {
 	let policy = &scope.policy;
+	let limits = policy.limits_at(caller_kyc_level);
 	pb::ScopePolicy {
 		scope: scope.id.as_str().to_owned(),
 		min_kyc_level: policy.min_kyc_level,
-		max_per_move: optional_amount(policy.max_per_move),
-		max_moved_in_24h: optional_amount(policy.max_moved_in_24h),
+		max_per_move: optional_amount(limits.max_per_move),
+		max_moved_in_24h: optional_amount(limits.max_moved_in_24h),
 		max_balance: optional_amount(policy.max_balance),
-		caller_eligible,
+		caller_eligible: policy.admits_move_in(caller_kyc_level),
 		updated_at: scope.policy_updated_at,
 		auto_payout_per_op: policy.auto_payout_per_op.to_decimal_string(),
 		auto_payout_24h: policy.auto_payout_24h.to_decimal_string(),
 		auto_transfer_24h: policy.auto_transfer_24h.to_decimal_string(),
+		caller_kyc_level,
+		kyc_limits: policy
+			.limits_by_level()
+			.map(|(kyc_level, limits)| pb::KycMoveLimits {
+				kyc_level,
+				max_per_move: optional_amount(limits.max_per_move),
+				max_moved_in_24h: optional_amount(limits.max_moved_in_24h),
+			})
+			.collect(),
 	}
 }
 
@@ -282,7 +319,7 @@ fn compartment_to_proto(view: &CompartmentView, kyc_level: u32) -> pb::Compartme
 		available: view.available.to_decimal_string(),
 		held: view.held.to_decimal_string(),
 		total: view.total.to_decimal_string(),
-		policy: view.scope.as_ref().map(|scope| policy_to_proto(scope, scope.policy.admits_kyc(kyc_level))),
+		policy: view.scope.as_ref().map(|scope| policy_to_proto(scope, kyc_level)),
 		unit: view.scope.as_ref().and_then(|scope| scope.unit.as_ref()).map(|unit| pb::ScopeUnit {
 			name: unit.name().to_owned(),
 			symbol: unit.symbol().to_owned(),
@@ -307,6 +344,23 @@ fn move_to_proto(recorded: &RecordedMove) -> pb::CompartmentMove {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_refused_move_keeps_its_code_and_names_the_limit_beside_it() {
+		let read = |status: &Status, key: &str| status.metadata().get(key).map(|value| value.to_str().unwrap().to_owned());
+		let over = denied_status(&MoveDenied {
+			reason: MoveRefusal::MaxPerMove,
+			limit: Some(Usdt::parse_decimal("1000").unwrap()),
+			required_kyc_level: Some(2),
+		});
+		assert_eq!((over.code(), over.message()), (tonic::Code::FailedPrecondition, "max_per_move"));
+		assert_eq!(read(&over, refusal_metadata::LIMIT).as_deref(), Some("1000"));
+		assert_eq!(read(&over, refusal_metadata::REQUIRED_KYC_LEVEL).as_deref(), Some("2"));
+
+		let dust = denied_status(&MoveRefusal::AmountBelowMinimum.into());
+		assert_eq!((dust.code(), dust.message()), (tonic::Code::InvalidArgument, "amount_below_minimum"));
+		assert!(dust.metadata().is_empty(), "nothing to name");
+	}
 
 	#[test]
 	fn only_a_lowercase_uuid_names_a_request() {

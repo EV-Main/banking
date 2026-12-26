@@ -1047,6 +1047,7 @@ mod tests {
 			min_kyc_level: 0,
 			max_per_move: None,
 			max_moved_in_24h: None,
+			raised_limits: Vec::new(),
 			max_balance: None,
 			auto_payout_per_op: usdt("1000"),
 			auto_payout_24h: usdt("5000"),

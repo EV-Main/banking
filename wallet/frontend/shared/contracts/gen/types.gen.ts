@@ -671,6 +671,30 @@ export type BankingV1JwksResponse = {
 };
 
 /**
+ * KycMoveLimits
+ *
+ * What a user at `kyc_level` may move into a scope. Decimal USDT; an empty limit means none.
+ */
+export type BankingV1KycMoveLimits = {
+    /**
+     * kyc_level
+     */
+    kyc_level?: number;
+    /**
+     * max_per_move
+     *
+     * largest single move in
+     */
+    max_per_move?: string;
+    /**
+     * max_moved_in_24h
+     *
+     * rolling 24 h total moved in, per user
+     */
+    max_moved_in_24h?: string;
+};
+
+/**
  * ListCompartmentsRequest
  */
 export type BankingV1ListCompartmentsRequest = {
@@ -2208,7 +2232,7 @@ export type BankingV1ScopePolicy = {
     /**
      * max_per_move
      *
-     * largest single move in
+     * The two limits at the CALLER's KYC level; `kyc_limits` has every level's. largest single move in
      */
     max_per_move?: string;
     /**
@@ -2227,8 +2251,8 @@ export type BankingV1ScopePolicy = {
     /**
      * caller_eligible
      *
-     * Whether the CALLER meets `min_kyc_level` right now — the UI's reason to offer the
-     * move or to point at verification instead.
+     * Whether the CALLER may move money in right now: they meet `min_kyc_level` and are at
+     * least level 1 — the UI's reason to offer the move or to point at verification instead.
      */
     caller_eligible?: boolean;
     /**
@@ -2256,6 +2280,19 @@ export type BankingV1ScopePolicy = {
      * rolling 24 h
      */
     auto_transfer_24h?: string;
+    /**
+     * caller_kyc_level
+     *
+     * The caller's KYC level, as banking mirrors it — the one the limits above are read at.
+     */
+    caller_kyc_level?: number;
+    /**
+     * kyc_limits
+     *
+     * The limits of every level that may move money in, lowest first; empty for a scope closed
+     * to moves in.
+     */
+    kyc_limits?: Array<BankingV1KycMoveLimits>;
 };
 
 /**
@@ -2654,7 +2691,7 @@ export type BankingV1UserProfile = {
      * 1 — verified. Identity document, liveness, a face match against the document, and
      * a passed sanctions/PEP screen. Deposits and withdrawals are permitted.
      * 2 — enhanced. Everything in 1 plus proof of address and source of funds. Carries
-     * raised transaction limits (the limits themselves are not modelled yet).
+     * raised limits on moves into a scope (`ScopePolicy.kyc_limits`).
      * 3 — elevated. Enhanced due diligence; set only by a human reviewer, never
      * automatically.
      * Banking gates BOTH directions of money movement on >= 1. The value is set by an

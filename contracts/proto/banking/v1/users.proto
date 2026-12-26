@@ -77,7 +77,7 @@ message UserProfile {
   //   1 — verified. Identity document, liveness, a face match against the document, and
   //       a passed sanctions/PEP screen. Deposits and withdrawals are permitted.
   //   2 — enhanced. Everything in 1 plus proof of address and source of funds. Carries
-  //       raised transaction limits (the limits themselves are not modelled yet).
+  //       raised limits on moves into a scope (`ScopePolicy.kyc_limits`).
   //   3 — elevated. Enhanced due diligence; set only by a human reviewer, never
   //       automatically.
   // Banking gates BOTH directions of money movement on >= 1. The value is set by an

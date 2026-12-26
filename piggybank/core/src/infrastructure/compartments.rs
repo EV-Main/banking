@@ -1,6 +1,6 @@
 //! Postgres adapter for [`CompartmentStore`] — the scope registry, the scope policies and
-//! users' compartment moves (`scopes`, `scope_policies`, `compartment_moves`, migration 0052)
-//! — plus the two control-plane steps of a move's life outside the request: the relay's
+//! users' compartment moves (`scopes`, `scope_policies`, `compartment_moves`, migration 0052;
+//! `scope_kyc_limits`, 0077) — plus the two control-plane steps of a move's life outside the request: the relay's
 //! `posted`/`failed` stamp and the reaper's replay of a `pending` move whose event was lost.
 //! Amounts are 18-dp base units as TEXT; nothing here sums money the ledger holds — the
 //! in-flight and 24 h figures are sums over recorded moves, added up in Rust.
@@ -13,7 +13,7 @@ use domain::{
 	error::DomainError,
 	money::Usdt,
 	scope_ledger::ClientId,
-	scopes::{Compartment, CompartmentEvent, CompartmentMove, CompartmentMoveId, MAX_MOVES_PER_MINUTE, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
+	scopes::{Compartment, CompartmentEvent, CompartmentMove, CompartmentMoveId, KycLimits, MAX_MOVES_PER_MINUTE, MoveRefusal, MoveState, ScopeId, ScopePolicy, ScopeState, ScopeUnit},
 	users::UserId,
 };
 use sqlx::{PgConnection, PgPool};
@@ -60,14 +60,23 @@ fn repo_err(err: sqlx::Error) -> DomainError {
 /// defaults — open to every user. Only the seeded scopes rely on that, and they have rows; a
 /// scope the stream registers gets a row closed to moves in
 /// (`scope_events::CLOSED_UNTIL_SET_KYC`) until an operator sets its policy.
+///
+/// The raised limits come as three arrays in one order, so a scope and its limits are always
+/// one read.
 macro_rules! select_scopes {
 	() => {
 		"SELECT s.id, s.state, s.display_name, \
-		 COALESCE(p.min_kyc_level, 0), p.max_per_move, p.max_moved_in_24h, p.max_balance, \
-		 COALESCE(p.auto_payout_per_op, '1000000000000000000000'), COALESCE(p.auto_payout_24h, '5000000000000000000000'), \
-		 COALESCE(p.auto_transfer_per_op, '1000000000000000000000'), COALESCE(p.auto_transfer_24h, '5000000000000000000000'), \
-		 COALESCE(p.scope_budget_24h, '5000000000000000000000'), \
-		 EXTRACT(EPOCH FROM COALESCE(p.updated_at, s.created_at))::BIGINT, u.name, u.symbol, u.usd_micros \
+		 COALESCE(p.min_kyc_level, 0) AS min_kyc_level, p.max_per_move, p.max_moved_in_24h, p.max_balance, \
+		 COALESCE(p.auto_payout_per_op, '1000000000000000000000') AS auto_payout_per_op, \
+		 COALESCE(p.auto_payout_24h, '5000000000000000000000') AS auto_payout_24h, \
+		 COALESCE(p.auto_transfer_per_op, '1000000000000000000000') AS auto_transfer_per_op, \
+		 COALESCE(p.auto_transfer_24h, '5000000000000000000000') AS auto_transfer_24h, \
+		 COALESCE(p.scope_budget_24h, '5000000000000000000000') AS scope_budget_24h, \
+		 ARRAY(SELECT l.kyc_level FROM scope_kyc_limits l WHERE l.scope = s.id ORDER BY l.kyc_level) AS raised_levels, \
+		 ARRAY(SELECT l.max_per_move FROM scope_kyc_limits l WHERE l.scope = s.id ORDER BY l.kyc_level) AS raised_per_move, \
+		 ARRAY(SELECT l.max_moved_in_24h FROM scope_kyc_limits l WHERE l.scope = s.id ORDER BY l.kyc_level) AS raised_24h, \
+		 EXTRACT(EPOCH FROM GREATEST(COALESCE(p.updated_at, s.created_at), (SELECT max(l.updated_at) FROM scope_kyc_limits l WHERE l.scope = s.id)))::BIGINT AS policy_updated_at, \
+		 u.name AS unit_name, u.symbol AS unit_symbol, u.usd_micros AS unit_micros \
 		 FROM scopes s LEFT JOIN scope_policies p ON p.scope = s.id LEFT JOIN scope_units u ON u.scope = s.id"
 	};
 }
@@ -88,24 +97,28 @@ const SELECT_ONE_SCOPE: &str = concat!(select_scopes!(), " WHERE s.id = $1");
 /// already admitted.
 const SELECT_ONE_SCOPE_FOR_SHARE: &str = concat!(select_scopes!(), " WHERE s.id = $1 FOR SHARE OF s");
 
-type ScopeRow = (
-	String,
-	String,
-	String,
-	i32,
-	Option<String>,
-	Option<String>,
-	Option<String>,
-	String,
-	String,
-	String,
-	String,
-	String,
-	i64,
-	Option<String>,
-	Option<String>,
-	Option<i64>,
-);
+#[derive(sqlx::FromRow)]
+struct ScopeRow {
+	id: String,
+	state: String,
+	display_name: String,
+	min_kyc_level: i32,
+	max_per_move: Option<String>,
+	max_moved_in_24h: Option<String>,
+	max_balance: Option<String>,
+	auto_payout_per_op: String,
+	auto_payout_24h: String,
+	auto_transfer_per_op: String,
+	auto_transfer_24h: String,
+	scope_budget_24h: String,
+	raised_levels: Vec<i32>,
+	raised_per_move: Vec<String>,
+	raised_24h: Vec<String>,
+	policy_updated_at: i64,
+	unit_name: Option<String>,
+	unit_symbol: Option<String>,
+	unit_micros: Option<i64>,
+}
 
 fn amount(column: &str, raw: &str) -> Result<Usdt, DomainError> {
 	raw.parse::<u128>()
@@ -117,43 +130,45 @@ fn limit(column: &str, raw: Option<String>) -> Result<Option<Usdt>, DomainError>
 	raw.as_deref().map(|raw| amount(column, raw)).transpose()
 }
 
+/// The `scope_kyc_limits` rows of one scope, from the three arrays [`select_scopes`] reads.
+fn raised_limits(levels: Vec<i32>, per_move: &[String], per_24h: &[String]) -> Result<Vec<KycLimits>, DomainError> {
+	if levels.len() != per_move.len() || levels.len() != per_24h.len() {
+		return Err(DomainError::Repository("scope_kyc_limits arrays differ in length".into()));
+	}
+	levels
+		.into_iter()
+		.zip(per_move.iter().zip(per_24h))
+		.map(|(level, (per_move, per_24h))| {
+			Ok(KycLimits {
+				kyc_level: u32::try_from(level).map_err(|_| DomainError::Repository(format!("scope_kyc_limits: negative kyc_level {level}")))?,
+				max_per_move: amount("scope_kyc_limits.max_per_move", per_move)?,
+				max_moved_in_24h: amount("scope_kyc_limits.max_moved_in_24h", per_24h)?,
+			})
+		})
+		.collect()
+}
+
 fn scope_record(row: ScopeRow) -> Result<ScopeRecord, DomainError> {
-	let (
-		id,
-		state,
-		display_name,
-		min_kyc_level,
-		max_per_move,
-		max_moved_in_24h,
-		max_balance,
-		payout_per_op,
-		payout_24h,
-		transfer_per_op,
-		transfer_24h,
-		budget_24h,
-		updated_at,
-		unit_name,
-		unit_symbol,
-		unit_micros,
-	) = row;
+	let id = row.id;
 	let corrupt = |what: &str, e: DomainError| DomainError::Repository(format!("scope {id}: {what}: {e}"));
 	Ok(ScopeRecord {
 		id: ScopeId::parse(&id).map_err(|e| corrupt("id", e))?,
-		state: ScopeState::parse(&state).map_err(|e| corrupt("state", e))?,
-		display_name,
+		state: ScopeState::parse(&row.state).map_err(|e| corrupt("state", e))?,
+		display_name: row.display_name,
 		policy: ScopePolicy {
-			min_kyc_level: u32::try_from(min_kyc_level).map_err(|_| DomainError::Repository(format!("scope {id}: negative min_kyc_level")))?,
-			max_per_move: limit("max_per_move", max_per_move)?,
-			max_moved_in_24h: limit("max_moved_in_24h", max_moved_in_24h)?,
-			max_balance: limit("max_balance", max_balance)?,
-			auto_payout_per_op: amount("auto_payout_per_op", &payout_per_op)?,
-			auto_payout_24h: amount("auto_payout_24h", &payout_24h)?,
-			auto_transfer_per_op: amount("auto_transfer_per_op", &transfer_per_op)?,
-			auto_transfer_24h: amount("auto_transfer_24h", &transfer_24h)?,
-			scope_budget_24h: amount("scope_budget_24h", &budget_24h)?,
+			min_kyc_level: u32::try_from(row.min_kyc_level).map_err(|_| DomainError::Repository(format!("scope {id}: negative min_kyc_level")))?,
+			max_per_move: limit("max_per_move", row.max_per_move)?,
+			max_moved_in_24h: limit("max_moved_in_24h", row.max_moved_in_24h)?,
+			raised_limits: raised_limits(row.raised_levels, &row.raised_per_move, &row.raised_24h).map_err(|e| corrupt("raised limits", e))?,
+			max_balance: limit("max_balance", row.max_balance)?,
+			auto_payout_per_op: amount("auto_payout_per_op", &row.auto_payout_per_op)?,
+			auto_payout_24h: amount("auto_payout_24h", &row.auto_payout_24h)?,
+			auto_transfer_per_op: amount("auto_transfer_per_op", &row.auto_transfer_per_op)?,
+			auto_transfer_24h: amount("auto_transfer_24h", &row.auto_transfer_24h)?,
+			scope_budget_24h: amount("scope_budget_24h", &row.scope_budget_24h)?,
 		},
-		policy_updated_at: updated_at,
-		unit: match (unit_name, unit_symbol, unit_micros) {
+		policy_updated_at: row.policy_updated_at,
+		unit: match (row.unit_name, row.unit_symbol, row.unit_micros) {
 			(Some(name), Some(symbol), Some(micros)) => Some(
 				ScopeUnit::new(
 					name,
@@ -302,7 +317,7 @@ impl CompartmentStore for PgCompartments {
 			.await
 			.map_err(repo_err)?;
 		if recent >= MAX_MOVES_PER_MINUTE {
-			return Err(MoveError::Refused(MoveRefusal::RateLimited));
+			return Err(MoveRefusal::RateLimited.into());
 		}
 		// The source's lock is the one every writer that spends that claim takes (withdraw,
 		// payment), so their writes serialize with this one. A move in also takes the
